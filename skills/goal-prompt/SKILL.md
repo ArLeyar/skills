@@ -98,6 +98,8 @@ If the repo answers everything and no action is risky, ask nothing and emit the 
 
 ### 3. Compose
 
+**The condition is always written in English, whatever language the conversation is in.** The surrounding caveat lines follow the conversation; the condition does not. Two reasons, both mechanical: the cap is counted in characters and the same rule costs fewer of them in English, and the transcript-only evaluator matches the condition against command output, which is English. Keep verbatim, untranslated: file paths, commands, markers the run must print, section or heading names the agent has to find in a file, and quoted strings from the user or the repo.
+
 ```text
 <measurable end state>, proven by <command whose output lands in the transcript>
 and by <a check of a different kind>, both re-run after the last edit and printed.
@@ -179,6 +181,7 @@ Reject your own draft if any answer is no:
 11. Does the condition require anything on an `ask` or `deny` list — force-push, `reset --hard`, `clean -f`, a Jira write — or anything the auto-mode classifier flags: `stash`, `reflog`, `cd` into another worktree or repo? A prompt nobody answers freezes the run. Replace it (merge instead of rebase, WIP commit instead of stash, `git -C` / host worktree tool instead of `cd`) or drop it, and state the no-retry rule: a blocked command is never retried or paraphrased.
 12. Is the measured length at or under 3900 characters — the cap minus its headroom, measured with the command above, not estimated?
 13. Is this actually worth a goal? A task finishing in one or two turns should stay a normal prompt — say so instead of emitting.
+14. Is the condition in English, with only paths, commands, markers and quoted strings left in their original language?
 
 ### 5. Emit
 
