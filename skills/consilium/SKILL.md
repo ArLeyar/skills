@@ -22,15 +22,15 @@ Panel and how each is reached (measured 2026-09-16; transport lessons taken from
 | Seat | Model | Path | Reach |
 |------|-------|------|-------|
 | claude | Claude Opus 5.5 (`--model claude-opus-5-5`, `--effort high`; medium tier `--effort medium`) | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default 5 USD) |
-| codex | GPT-6 Astra (`gpt-6-astra`) | `codex exec -s read-only --ephemeral`, brief on stdin | shell without network or writes; user config and rules ignored, effort high set explicitly |
+| codex | GPT-6.2 Astra (`gpt-6.2-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral`, brief on stdin | shell without network or writes; user config and rules ignored, effort high set explicitly |
 | agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
 
 Tiers, second argument of `run.sh` (default `high`):
 
 | Tier | claude | codex | agy | When |
 |------|--------|-------|-----|------|
-| high | opus 5.5, effort high | gpt-6-astra | gemini-4-neon-xhigh | default: decisions, research, anything that ships |
-| medium | opus 5.5, effort medium | gpt-6.1-sol | gemini-4-neon-high | routine review, a second round, cost matters |
+| high | opus 5.5, effort high | gpt-6.2-astra | gemini-4-neon-xhigh | default: decisions, research, anything that ships |
+| medium | opus 5.5, effort medium | gpt-6.2-sol | gemini-4-neon-high | routine review, a second round, cost matters |
 | low | sonnet | gpt-6-luna | gemini-4-hydrogen-low | smoke-testing a brief; rarely worth a panel |
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /
@@ -72,7 +72,7 @@ model failing. `panel.txt` prints `profile=` for exactly that moment.
 ```
 /consilium <question or task>              # high tier, panel + synthesis in chat
 /consilium review <path|artifact>          # review mode, medium tier by default
-/consilium <task> --tier medium            # opus 5.5 effort medium / gpt-6.1-sol / gemini 4 neon high
+/consilium <task> --tier medium            # opus 5.5 effort medium / gpt-6.2-sol / gemini 4 neon high
 /consilium <task> --raw                    # also show each seat's answer in chat
 /consilium <task> --save <path>            # also write synthesis + raw answers to <path>
 /consilium <task> --artifact               # also publish the report as an Artifact
