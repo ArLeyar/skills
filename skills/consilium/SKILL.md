@@ -16,32 +16,44 @@ isolation is arrangement, not a sandbox (codex and agy can read the filesystem i
 looking), and agreement is not verification — three models share training data and blind spots,
 so a unanimous panel is one opinion sampled three times until a decisive claim is checked.
 
-Panel and how each is reached (measured 2026-09-16; transport lessons taken from the fleet's
+Panel and how each is reached (measured 2026-09-16, web reach re-measured 2026-11-23; transport lessons taken from the fleet's
 `agy/bin/agy-roles` and `codex/bin/review-pr`):
 
 | Seat | Model | Path | Reach |
 |------|-------|------|-------|
-| claude | Claude Opus 5.5 (`--model claude-opus-5-5`, `--effort high`; medium tier `--effort medium`) | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default 5 USD) |
-| codex | GPT-6.2 Astra (`gpt-6.2-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral`, brief on stdin | shell without network or writes; user config and rules ignored, effort high set explicitly |
-| agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
+| claude | Claude Opus 5.5 at high and medium, Claude Fable 5.2 at max and ultra | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default by tier) |
+| codex | GPT-6.2 Astra (`gpt-6.2-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral -c web_search="live"`, brief on stdin | native web search; shell without network or writes; user config and rules ignored, effort set per tier |
+| agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | web search; read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
 
 Tiers, second argument of `run.sh` (default `high`):
 
-| Tier | claude | codex | agy | When |
-|------|--------|-------|-----|------|
-| high | opus 5.5, effort high | gpt-6.2-astra | gemini-4-neon-xhigh | default: decisions, research, anything that ships |
-| medium | opus 5.5, effort medium | gpt-6.2-sol | gemini-4-neon-high | routine review, a second round, cost matters |
-| low | sonnet | gpt-6-luna | gemini-4-hydrogen-low | smoke-testing a brief; rarely worth a panel |
+| Tier | claude | codex | agy | Deadline per seat | Claude budget | When |
+|------|--------|-------|-----|------|------|------|
+| ultra | fable 5.2, effort max | gpt-6.2-astra, effort ultra | gemini-4-neon-xhigh | 2400 s | 30 USD | the one decision worth an hour of three top models; only when the user names it |
+| max | fable 5.2, effort high | gpt-6.2-astra, effort max | gemini-4-neon-xhigh | 1500 s | 15 USD | hard design or strategy questions; only when the user names it |
+| high | opus 5.5, effort high | gpt-6.2-astra, effort high | gemini-4-neon-xhigh | 900 s | 5 USD | default: decisions, research, anything that ships |
+| medium | opus 5.5, effort medium | gpt-6.2-sol, effort high | gemini-4-neon-high | 540 s | 5 USD | routine review, a second round, cost matters |
+| low | sonnet | gpt-6-luna, effort medium | gemini-4-hydrogen-low | 540 s | 5 USD | smoke-testing a brief; rarely worth a panel |
+
+`max` and `ultra` are never chosen for the user: they cost several times a `high` run and take
+up to 25 and 40 minutes. All three seats search the web, so a research brief can ask for current
+facts; a seat that reports its search was refused has lost its access, which is a runner bug to
+fix, not a model limit to work around.
+
+Every run appends one line to `${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv`: UTC time,
+tier, brief size, each seat's model, state and seconds, and the run dir. It is the only record
+that outlives the temp dir: read it before changing a deadline or a model, to see which seat
+actually times out.
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /
-`CONSILIUM_AGY_MODEL` (claude seat effort: `CONSILIUM_CLAUDE_EFFORT`), drop a seat with `CONSILIUM_SKIP="codex,agy"`. What actually ran, per seat,
+`CONSILIUM_AGY_MODEL` (effort: `CONSILIUM_CLAUDE_EFFORT`, `CONSILIUM_CODEX_EFFORT`), drop a seat with `CONSILIUM_SKIP="codex,agy"`. What actually ran, per seat,
 is in `<DIR>/panel.txt` after the run.
 
 The agy seat runs Gemini 4 Neon, the strongest Gemini that `agy models` listed on 2026-11-23
 (agy 1.5.14): Neon has an XHigh level, Argon stops at High, Hydrogen is the fast cheap one, and
 Carbon, the top of the family, is not offered through agy. Neon at XHigh thinks for a long time:
-on a search-heavy brief it hit the 540 s deadline while the same seat answered a strategy brief in
-time. A seat that keeps timing out is swapped per run with `CONSILIUM_AGY_MODEL=gemini-4-neon-high`
+on a search-heavy brief it hit the then 540 s deadline while the same seat answered a strategy
+brief in 430 s, which is why `high` now allows 900 s. A seat that keeps timing out is swapped per run with `CONSILIUM_AGY_MODEL=gemini-4-neon-high`
 or `gemini-4-hydrogen-high`. Only an id that `agy models` prints is valid here; on an account that
 does not list Neon, set `CONSILIUM_AGY_MODEL` to one it does.
 
@@ -73,6 +85,8 @@ model failing. `panel.txt` prints `profile=` for exactly that moment.
 /consilium <question or task>              # high tier, panel + synthesis in chat
 /consilium review <path|artifact>          # review mode, medium tier by default
 /consilium <task> --tier medium            # opus 5.5 effort medium / gpt-6.2-sol / gemini 4 neon high
+/consilium <task> --tier max               # fable 5.2 / gpt-6.2-astra effort max / neon xhigh, up to 25 min
+/consilium <task> --tier ultra             # fable 5.2 effort max / astra effort ultra, up to 40 min
 /consilium <task> --raw                    # also show each seat's answer in chat
 /consilium <task> --save <path>            # also write synthesis + raw answers to <path>
 /consilium <task> --artifact               # also publish the report as an Artifact
@@ -84,8 +98,8 @@ model failing. `panel.txt` prints `profile=` for exactly that moment.
 
 For when the evidence is too big to paste — a whole codebase, a folder of transcripts. Pass
 `CONSILIUM_READ="<dir>"` to `run.sh`: every seat starts in `<dir>` instead of its empty scratch,
-the claude seat gains Read/Grep/Glob, and the per-seat deadline defaults to 1200 s (ceiling
-1800). The seats stay read-only. The `# Context` then names what is in `<dir>` and where to look
+the claude seat gains Read/Grep/Glob, and the per-seat deadline is at least 1200 s (ceiling
+3600). The seats stay read-only. The `# Context` then names what is in `<dir>` and where to look
 first; the files themselves are not pasted. Raise `CONSILIUM_CLAUDE_BUDGET` for big trees:
 reading costs more than answering.
 
@@ -298,11 +312,11 @@ CONSILIUM_SKIP="agy" bash "/resolved/skill/dir/run.sh" "/resolved/run/dir" mediu
 Every `<...>` above is replaced before the command runs; none of them is a shell variable, and
 `CONSILIUM_SKIP=empty` is the failure this warning exists to prevent. Dropping no seat means
 omitting the assignment entirely, not naming it. Seats are `claude`, `codex`, `agy`; tiers are
-`high`, `medium`, `low` — anything else is a typo, not a value to pass through.
+`ultra`, `max`, `high`, `medium`, `low` — anything else is a typo, not a value to pass through.
 
 `run_in_background: true`, always — the seats take minutes. Do not poll; the completion
-notification is the signal. The per-seat deadline (`CONSILIUM_TIMEOUT`, default 540 s and refused above
-570; in read mode default 1200 s and refused above 1800; enforced by GNU
+notification is the signal. The per-seat deadline (`CONSILIUM_TIMEOUT`, default by tier from 540 to 2400 s, refused above
+3600; in read mode never below 1200 s; enforced by GNU
 `timeout` or, where it is absent, by `deadline.py`) is the guarantee that the runner returns and `status.tsv`
 is complete; it does not depend on any tool cap. Never reproduce the seat commands inline: the
 script carries the flag quirks that already bit.

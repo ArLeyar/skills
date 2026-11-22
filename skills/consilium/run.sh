@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # consilium runner: one brief, three models in parallel, arranged to work blind, one answer file per model.
-# usage: run.sh <dir> [high|medium|low]     (tier default: high; <dir> holds brief.md and no earlier run)
+# usage: run.sh <dir> [ultra|max|high|medium|low]     (tier default: high; <dir> holds brief.md and no earlier run)
 #   reads  <dir>/brief.md
 #   writes <dir>/{claude,codex,agy}.md  answers
 #          <dir>/<seat>.err  stderr;  <dir>/codex.log and <dir>/agy.log  raw transcripts
 #          <dir>/status.tsv  seat<TAB>state   state = ok | no-position | timeout | exit:<n> | no-result | skipped | missing:<cmd> | brief-too-large
 #          <dir>/panel.txt   tier, deadline, and per seat the model and its final state (written after the run)
 #   exit   0 = at least one usable answer, 1 = seats ran and none is usable, 2 = refused before any paid call
-# tiers:  high   = claude-opus-5-5 effort high   / gpt-6.2-astra / gemini-4-neon-xhigh
-#         medium = claude-opus-5-5 effort medium / gpt-6.2-sol / gemini-4-neon-high
-#         low    = sonnet                        / gpt-6-luna / gemini-4-hydrogen-low
-# env:    CONSILIUM_SKIP="codex,agy" (or space-separated)   CONSILIUM_TIMEOUT=540 (seconds per seat, 60..570)
-#         CONSILIUM_CLAUDE_BUDGET=5 (USD)   CONSILIUM_{CLAUDE,CODEX,AGY}_MODEL override one seat of any tier
+#          <dir>/panel.txt also carries seconds per seat; one line per run is appended to
+#          ${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv (the only record that outlives the temp dir)
+# tiers:  seat      claude (model/effort)       codex (model/effort)   agy                   deadline  claude budget
+#         ultra  = claude-fable-5-2 / max     / gpt-6.2-astra / ultra / gemini-4-neon-xhigh    2400 s    30 USD
+#         max    = claude-fable-5-2 / high    / gpt-6.2-astra / max   / gemini-4-neon-xhigh    1500 s    15 USD
+#         high   = claude-opus-5-5  / high    / gpt-6.2-astra / high  / gemini-4-neon-xhigh     900 s     5 USD
+#         medium = claude-opus-5-5  / medium  / gpt-6.2-sol   / high  / gemini-4-neon-high      540 s     5 USD
+#         low    = sonnet           / default / gpt-6-luna    / medium/ gemini-4-hydrogen-low   540 s     5 USD
+# env:    CONSILIUM_SKIP="codex,agy" (or space-separated)   CONSILIUM_TIMEOUT=<seconds per seat, 60..3600>
+#         CONSILIUM_CLAUDE_BUDGET=<USD>   CONSILIUM_{CLAUDE,CODEX,AGY}_MODEL override one seat of any tier
 #         CONSILIUM_CLAUDE_EFFORT=low|medium|high|xhigh|max   override the claude seat's effort (empty = CLI default)
+#         CONSILIUM_CODEX_EFFORT=low|medium|high|xhigh|max|ultra   override the codex seat's effort
 #         CONSILIUM_READ=<dir>   opt-in file access: every seat starts IN <dir> instead of its empty scratch, the
 #           claude seat gains Read/Grep/Glob, and the timeout ceiling rises to 1800 (default 1200) because reading a
 #           codebase takes longer than answering a brief. Still read-only: claude has no write tools, codex runs
@@ -40,7 +46,7 @@
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
-[ $# -ge 1 ] || { echo "usage: run.sh <dir> [high|medium|low]" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: run.sh <dir> [ultra|max|high|medium|low]" >&2; exit 2; }
 dir=$(cd -- "$1" 2>/dev/null && pwd -P) || { echo "no such dir: $1" >&2; exit 2; }
 tier=${2:-high}
 
@@ -108,23 +114,30 @@ T=$(command -v timeout || command -v gtimeout)
 if [ -n "$T" ] && "$T" --version 2>/dev/null | grep -q GNU; then TO=("$T"); else TO=(python3 "$here/deadline.py"); fi
 
 case "$tier" in
-  high)   claude_m=claude-opus-5-5; claude_e=high;   codex_m=gpt-6.2-astra; agy_m=gemini-4-neon-xhigh ;;
-  medium) claude_m=claude-opus-5-5; claude_e=medium; codex_m=gpt-6.2-sol; agy_m=gemini-4-neon-high ;;
-  low)    claude_m=sonnet;          claude_e=;       codex_m=gpt-6-luna; agy_m=gemini-4-hydrogen-low ;;
-  *) echo "unknown tier: $tier (high|medium|low)" >&2; exit 2 ;;
+  ultra)  claude_m=claude-fable-5-2; claude_e=max;    codex_m=gpt-6.2-astra; codex_e=ultra;  agy_m=gemini-4-neon-xhigh;   tier_limit=2400; tier_budget=30 ;;
+  max)    claude_m=claude-fable-5-2; claude_e=high;   codex_m=gpt-6.2-astra; codex_e=max;    agy_m=gemini-4-neon-xhigh;   tier_limit=1500; tier_budget=15 ;;
+  high)   claude_m=claude-opus-5-5;  claude_e=high;   codex_m=gpt-6.2-astra; codex_e=high;   agy_m=gemini-4-neon-xhigh;   tier_limit=900;  tier_budget=5 ;;
+  medium) claude_m=claude-opus-5-5;  claude_e=medium; codex_m=gpt-6.2-sol;   codex_e=high;   agy_m=gemini-4-neon-high;    tier_limit=540;  tier_budget=5 ;;
+  low)    claude_m=sonnet;           claude_e=;       codex_m=gpt-6-luna;    codex_e=medium; agy_m=gemini-4-hydrogen-low; tier_limit=540;  tier_budget=5 ;;
+  *) echo "unknown tier: $tier (ultra|max|high|medium|low)" >&2; exit 2 ;;
 esac
 claude_m=${CONSILIUM_CLAUDE_MODEL:-$claude_m}
 claude_e=${CONSILIUM_CLAUDE_EFFORT-$claude_e}
 case "$claude_e" in ''|low|medium|high|xhigh|max) ;; *) echo "CONSILIUM_CLAUDE_EFFORT must be low|medium|high|xhigh|max" >&2; exit 2 ;; esac
 codex_m=${CONSILIUM_CODEX_MODEL:-$codex_m}
+codex_e=${CONSILIUM_CODEX_EFFORT:-$codex_e}
+case "$codex_e" in low|medium|high|xhigh|max|ultra) ;; *) echo "CONSILIUM_CODEX_EFFORT must be low|medium|high|xhigh|max|ultra" >&2; exit 2 ;; esac
 agy_m=${CONSILIUM_AGY_MODEL:-$agy_m}
 
-if [ -n "$read_dir" ]; then limit_default=1200; limit_max=1800; else limit_default=540; limit_max=570; fi
+# The deadline follows the tier: a seat thinking at xhigh or searching the web needs more than one that answers from
+# memory (2026-11-23: two of three seats died at 540 s on a search-heavy brief). Read mode never goes below 1200.
+limit_default=$tier_limit; limit_max=3600
+[ -n "$read_dir" ] && [ "$limit_default" -lt 1200 ] && limit_default=1200
 limit=${CONSILIUM_TIMEOUT:-$limit_default}
 case "$limit" in ''|*[!0-9]*) echo "CONSILIUM_TIMEOUT must be integer seconds" >&2; exit 2 ;; esac
 limit=$((10#$limit))   # "090" would otherwise be read as octal in the arithmetic below
 [ "$limit" -ge 60 ] && [ "$limit" -le "$limit_max" ] || { echo "CONSILIUM_TIMEOUT out of range 60..$limit_max" >&2; exit 2; }
-budget=${CONSILIUM_CLAUDE_BUDGET:-5}
+budget=${CONSILIUM_CLAUDE_BUDGET:-$tier_budget}
 [[ $budget =~ ^[0-9]+(\.[0-9]+)?$ ]] && ! [[ $budget =~ ^0*(\.0*)?$ ]] || { echo "CONSILIUM_CLAUDE_BUDGET must be a positive decimal USD amount" >&2; exit 2; }
 
 skip=",$(printf %s "${CONSILIUM_SKIP:-}" | tr ' \t' ',,' | tr -s ','),"
@@ -151,7 +164,7 @@ json.dump({"event":"user","message":{"role":"user","content":c}},sys.stdout); sy
 esac
 echo "tier=$tier timeout=${limit}s profile=$profile${read_dir:+ read=$read_dir}" > panel.txt
 
-pids=(); started=()
+pids=(); started=(); t0=$(date +%s)
 cleanup() { trap - INT TERM HUP EXIT; [ ${#pids[@]} -gt 0 ] && kill "${pids[@]}" 2>/dev/null; rm -rf "$wdroot"; }
 trap 'cleanup; exit 130' INT TERM HUP
 trap cleanup EXIT   # a runner that dies takes its seats with it, or they keep billing
@@ -177,15 +190,18 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
 
 # claude: prompt on stdin; no hooks, no user settings, no MCP, no skills, no transcript, capped spend; no file tools
 # unless read mode, which adds read-only Read/Grep/Glob on <dir> — that tree's contents then reach a web-enabled seat
+# --allowedTools must name every tool: under dontAsk a tool that is only in --tools is refused, which is how this
+# seat ran without the web until 2026-11-23 while the docs said it had it.
 claude_tools="WebSearch,WebFetch"; claude_read=()
-[ -n "$read_dir" ] && { claude_tools="Read,Grep,Glob,WebSearch,WebFetch"; claude_read=(--add-dir "$read_dir" --allowedTools "Read,Grep,Glob"); }
+[ -n "$read_dir" ] && { claude_tools="Read,Grep,Glob,WebSearch,WebFetch"; claude_read=(--add-dir "$read_dir"); }
 run claude claude.md brief.md claude -p --model "$claude_m" ${claude_e:+--effort "$claude_e"} --permission-mode dontAsk --permission-prompts none \
-  --tools "$claude_tools" ${claude_read[@]+"${claude_read[@]}"} --setting-sources "" --strict-mcp-config --disable-slash-commands \
+  --tools "$claude_tools" --allowedTools "$claude_tools" ${claude_read[@]+"${claude_read[@]}"} --setting-sources "" --strict-mcp-config --disable-slash-commands \
   --no-session-persistence --max-budget-usd "$budget"
 # codex: prompt on stdin via "-"; no user config or rules, effort set here since the config is ignored;
+# web_search="live" gives the seat the native search tool (the sandbox still has no shell network);
 # -o carries the clean final message, stdout is the transcript (codex.log)
 run codex codex.log brief.md codex exec --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules \
-  -C "${read_dir:-$wdroot/codex}" -s read-only --color never -m "$codex_m" -c 'model_reasoning_effort="high"' -o "$dir/codex.md" -
+  -C "${read_dir:-$wdroot/codex}" -s read-only --color never -m "$codex_m" -c "model_reasoning_effort=\"$codex_e\"" -c 'web_search="live"' -o "$dir/codex.md" -
 # agy: the NDJSON message built above on stdin; --print='' MUST stay attached (as two words --print eats the next
 # flag as its prompt); output is the NDJSON stream, parsed after the run. --print-timeout sits ABOVE the deadline
 # so the deadline wrapper is the only authority. --disable-slash-commands is deliberately absent: it switches --mode plan off.
@@ -213,13 +229,22 @@ print(r[0]["response"])' "$dir/agy.log" > "$dir/agy.md" 2>> "$dir/agy.err" || rc
     0) if usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;;
     *) echo "exit:$rc" ;;
   esac > "status.d/$seat"
+  # seconds from launch to the seat's last write; wait order would otherwise charge a fast seat the slow one's time
+  python3 -c 'import os,sys
+f=[p for p in sys.argv[2:] if os.path.exists(p)]
+print(max(0,int(max(map(os.path.getmtime,f))-int(sys.argv[1]))) if f else "")' "$t0" "$dir/$seat.md" "$dir/$seat.log" "$dir/$seat.err" > "status.d/$seat.secs" 2>/dev/null
 done
 pids=()
 
 for s in claude codex agy; do printf '%s\t%s\n' "$s" "$(cat "status.d/$s")"; done > status.tsv
 for s in claude codex agy; do
-  case "$s" in claude) m=$claude_m${claude_e:+/effort=$claude_e} ;; codex) m=$codex_m ;; agy) m=$agy_m ;; esac
-  printf '%s=%s %s\n' "$s" "$m" "$(cat "status.d/$s")"
+  case "$s" in claude) m=$claude_m${claude_e:+/effort=$claude_e} ;; codex) m=$codex_m/effort=$codex_e ;; agy) m=$agy_m ;; esac
+  secs=$(cat "status.d/$s.secs" 2>/dev/null)
+  printf '%s=%s %s%s\n' "$s" "$m" "$(cat "status.d/$s")" "${secs:+ ${secs}s}"
 done >> panel.txt
 cat panel.txt
+# One line per run, kept outside the temp dir: the only way to see later which seat times out and how long tiers take.
+logdir=${XDG_STATE_HOME:-$HOME/.local/state}/consilium
+mkdir -p "$logdir" 2>/dev/null && printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tier" "$(wc -c < brief.md | tr -d ' ')" \
+  "$(tail -n +2 panel.txt | tr '\n' ' ')" "$dir" >> "$logdir/runs.tsv" 2>/dev/null
 grep -q $'\tok$' status.tsv || exit 1
