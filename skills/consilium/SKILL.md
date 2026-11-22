@@ -33,7 +33,7 @@ Tiers, second argument of `run.sh` (default `high`):
 | max | fable 5.2, effort high | gpt-6.2-astra, effort max | gemini-4-neon-xhigh | 1500 s | 15 USD | hard design or strategy questions; only when the user names it |
 | high | opus 5.5, effort high | gpt-6.2-astra, effort high | gemini-4-neon-xhigh | 900 s | 5 USD | default: decisions, research, anything that ships |
 | medium | opus 5.5, effort medium | gpt-6.2-sol, effort high | gemini-4-neon-high | 540 s | 5 USD | routine review, a second round, cost matters |
-| low | sonnet | gpt-6-luna, effort medium | gemini-4-hydrogen-low | 540 s | 5 USD | smoke-testing a brief; rarely worth a panel |
+| low | sonnet | gpt-6-luna, effort medium | gemini-4-hydrogen-low | 180 s | 5 USD | smoke-testing a brief; rarely worth a panel |
 
 `max` and `ultra` are never chosen for the user: they cost several times a `high` run and take
 up to 25 and 40 minutes. All three seats search the web, so a research brief can ask for current
@@ -41,8 +41,7 @@ facts; a seat that reports its search was refused has lost its access, which is 
 fix, not a model limit to work around.
 
 Every run appends one line to `${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv`: UTC time,
-tier, brief size, each seat's model, state and seconds, and the run dir. It is the only record
-that outlives the temp dir: read it before changing a deadline or a model, to see which seat
+tier, brief size, each seat's model, state and seconds, and the run dir. It is the record to read before changing a deadline or a model, to see which seat
 actually times out.
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /
@@ -94,6 +93,18 @@ model failing. `panel.txt` prints `profile=` for exactly that moment.
 /consilium <task> --read <dir>             # seats read the files in <dir> themselves (codebase audit)
 ```
 
+The flags are for you, not the panel: strip them from the task text before writing `# Task`.
+
+**Anything you resolved rather than were told — the task, the artifact, the tier — is stated back
+in one line, and then you proceed.** Invoking the skill is already the go-ahead; a pause on every
+default costs a turn and buys nothing. Stop and ask only when the choice is genuinely open: two
+artifacts either of which could be meant, a thread you cannot identify, or a `max`/`ultra` run the
+user did not name. This holds in both modes.
+
+Cost is a model run per seat, so dropping one saves roughly its share. Do not sell `--skip` as a
+cheap review: the seats are not priced alike, the claude seat is budget-capped and the agy seat is
+the cheap one. Skip a seat for scope — the reviewers the user named — not for the bill.
+
 ## Mode: read (`--read <dir>`)
 
 For when the evidence is too big to paste — a whole codebase, a folder of transcripts. Pass
@@ -137,18 +148,6 @@ beyond the user's own clean tree → **read a staged copy, not the original**: `
 scratch without `.git`, `node_modules`, builds and binaries, redact the hits there, point
 `CONSILIUM_READ` at the copy. Found something you cannot redact → name it and ask. A `# Rules`
 line telling the seats to skip files is a request, not a block.
-
-The flags are for you, not the panel: strip them from the task text before writing `# Task`.
-
-**Anything you resolved rather than were told — the task, the artifact, the tier — is stated back
-in one line, and then you proceed.** Invoking the skill is already the go-ahead; a pause on every
-default costs a turn and buys nothing. Stop and ask only when the choice is genuinely open: two
-artifacts either of which could be meant, a thread you cannot identify, or a `max`/`ultra` run the
-user did not name. This holds in both modes.
-
-Cost is a model run per seat, so dropping one saves roughly its share. Do not sell `--skip` as a
-cheap review: the seats are not priced alike, the claude seat is budget-capped and the agy seat is
-the cheap one. Skip a seat for scope — the reviewers the user named — not for the bill.
 
 ## Mode: review
 
@@ -224,7 +223,7 @@ deduped.
 
 Tier: a review runs at the tier the user named, and at `medium` when they named none — reviews are
 the routine case the medium row exists for. Say which tier you are about to spend in the
-confirmation line. If the request names its reviewers ("cross-review", "Claude and Codex"), skip
+state-back line. If the request names its reviewers ("cross-review", "Claude and Codex"), skip
 the seats it did not name rather than quietly adding one.
 
 **Synthesize for a review** — the same machinery, a different order, because in a review the
@@ -309,16 +308,17 @@ test -f "/resolved/skill/dir/run.sh" || echo "run.sh missing: stop, do not hand-
 ```
 
 ```bash
-CONSILIUM_SKIP="agy" bash "/resolved/skill/dir/run.sh" "/resolved/run/dir" medium
+bash "/resolved/skill/dir/run.sh" "/resolved/run/dir" high
 ```
 
-Every `<...>` above is replaced before the command runs; none of them is a shell variable, and
-`CONSILIUM_SKIP=empty` is the failure this warning exists to prevent. Dropping no seat means
-omitting the assignment entirely, not naming it. Seats are `claude`, `codex`, `agy`; tiers are
+Both paths are replaced with real ones before the command runs; neither is a shell variable. That is
+the whole call for an ordinary three-seat run. To drop a seat, prefix the same command with
+`CONSILIUM_SKIP="agy"` — only when the user named the reviewers; never write `CONSILIUM_SKIP=` with
+an empty value. Seats are `claude`, `codex`, `agy`; tiers are
 `ultra`, `max`, `high`, `medium`, `low` — anything else is a typo, not a value to pass through.
 
 `run_in_background: true`, always — the seats take minutes. Do not poll; the completion
-notification is the signal. The per-seat deadline (`CONSILIUM_TIMEOUT`, default by tier from 540 to 2400 s, refused above
+notification is the signal. The per-seat deadline (`CONSILIUM_TIMEOUT`, default by tier from 180 to 2400 s, refused above
 3600; in read mode never below 1200 s; enforced by GNU
 `timeout` or, where it is absent, by `deadline.py`) is the guarantee that the runner returns and `status.tsv`
 is complete; it does not depend on any tool cap. Never reproduce the seat commands inline: the
@@ -370,7 +370,7 @@ Panel: <tier> · claude=<model> ok · codex=<model> ok · agy=<model> timeout
  matches your own prior from self.md.>
 
 ## Consensus
-- <finding every usable seat made> (<n>/<usable>)
+- <finding two or more usable seats made> (<n>/<usable>) — mark the unanimous ones
 
 ## Divergence
 - <finding one seat made and the others did not address> (codex only) — the seat's argument in its

@@ -8,19 +8,19 @@
 #          <dir>/panel.txt   tier, deadline, and per seat the model and its final state (written after the run)
 #   exit   0 = at least one usable answer, 1 = seats ran and none is usable, 2 = refused before any paid call
 #          <dir>/panel.txt also carries seconds per seat; one line per run is appended to
-#          ${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv (the only record that outlives the temp dir)
+#          ${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv
 # tiers:  seat      claude (model/effort)       codex (model/effort)   agy                   deadline  claude budget
 #         ultra  = claude-fable-5-2 / max     / gpt-6.2-astra / ultra / gemini-4-neon-xhigh    2400 s    30 USD
 #         max    = claude-fable-5-2 / high    / gpt-6.2-astra / max   / gemini-4-neon-xhigh    1500 s    15 USD
 #         high   = claude-opus-5-5  / high    / gpt-6.2-astra / high  / gemini-4-neon-xhigh     900 s     5 USD
 #         medium = claude-opus-5-5  / medium  / gpt-6.2-sol   / high  / gemini-4-neon-high      540 s     5 USD
-#         low    = sonnet           / default / gpt-6-luna    / medium/ gemini-4-hydrogen-low   540 s     5 USD
+#         low    = sonnet           / default / gpt-6-luna    / medium/ gemini-4-hydrogen-low   180 s     5 USD
 # env:    CONSILIUM_SKIP="codex,agy" (or space-separated)   CONSILIUM_TIMEOUT=<seconds per seat, 60..3600>
 #         CONSILIUM_CLAUDE_BUDGET=<USD>   CONSILIUM_{CLAUDE,CODEX,AGY}_MODEL override one seat of any tier
 #         CONSILIUM_CLAUDE_EFFORT=low|medium|high|xhigh|max   override the claude seat's effort (empty = CLI default)
 #         CONSILIUM_CODEX_EFFORT=low|medium|high|xhigh|max|ultra   override the codex seat's effort
 #         CONSILIUM_READ=<dir>   opt-in file access: every seat starts IN <dir> instead of its empty scratch, the
-#           claude seat gains Read/Grep/Glob, and the timeout ceiling rises to 1800 (default 1200) because reading a
+#           claude seat gains Read/Grep/Glob, and the default deadline is never below 1200 s because reading a
 #           codebase takes longer than answering a brief. Still read-only: claude has no write tools, codex runs
 #           -s read-only, agy --mode plan. Whatever the seats read leaves the machine — keep secrets out of <dir>.
 #         CONSILIUM_PROFILE=default|<name>   which ACCOUNT the claude and codex seats log in as. The default is
@@ -118,7 +118,7 @@ case "$tier" in
   max)    claude_m=claude-fable-5-2; claude_e=high;   codex_m=gpt-6.2-astra; codex_e=max;    agy_m=gemini-4-neon-xhigh;   tier_limit=1500; tier_budget=15 ;;
   high)   claude_m=claude-opus-5-5;  claude_e=high;   codex_m=gpt-6.2-astra; codex_e=high;   agy_m=gemini-4-neon-xhigh;   tier_limit=900;  tier_budget=5 ;;
   medium) claude_m=claude-opus-5-5;  claude_e=medium; codex_m=gpt-6.2-sol;   codex_e=high;   agy_m=gemini-4-neon-high;    tier_limit=540;  tier_budget=5 ;;
-  low)    claude_m=sonnet;           claude_e=;       codex_m=gpt-6-luna;    codex_e=medium; agy_m=gemini-4-hydrogen-low; tier_limit=540;  tier_budget=5 ;;
+  low)    claude_m=sonnet;           claude_e=;       codex_m=gpt-6-luna;    codex_e=medium; agy_m=gemini-4-hydrogen-low; tier_limit=180;  tier_budget=5 ;;
   *) echo "unknown tier: $tier (ultra|max|high|medium|low)" >&2; exit 2 ;;
 esac
 claude_m=${CONSILIUM_CLAUDE_MODEL:-$claude_m}
@@ -165,8 +165,8 @@ json.dump({"event":"user","message":{"role":"user","content":c}},sys.stdout,ensu
 esac
 echo "tier=$tier timeout=${limit}s profile=$profile${read_dir:+ read=$read_dir}" > panel.txt
 
-pids=(); started=(); t0=$(date +%s)
-cleanup() { trap - INT TERM HUP EXIT; [ ${#pids[@]} -gt 0 ] && kill "${pids[@]}" 2>/dev/null; rm -rf "$wdroot"; }
+pids=(); started=(); watchers=(); t0=$(date +%s)
+cleanup() { trap - INT TERM HUP EXIT; [ ${#pids[@]} -gt 0 ] && kill "${pids[@]}" 2>/dev/null; [ ${#watchers[@]} -gt 0 ] && kill "${watchers[@]}" 2>/dev/null; rm -rf "$wdroot"; }
 trap 'cleanup; exit 130' INT TERM HUP
 trap cleanup EXIT   # a runner that dies takes its seats with it, or they keep billing
 
@@ -187,6 +187,10 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
   # exec makes the job's pid the timeout's pid, so cleanup's kill reaches the seat through timeout's forwarding
   ( cd "${read_dir:-$wdroot/$seat}" && seat_account "$seat" && exec "${TO[@]}" -k 30 "$limit" "$@" ) > "$dir/$out" 2> "$dir/$seat.err" < "$in" &
   pids+=("$!"); started+=("$seat")
+  # a watcher stamps the seat's own finish time: the wait loop below is sequential and would otherwise charge a
+  # fast seat the slow one's seconds. The seat stays a direct child, so cleanup's kill still reaches it.
+  ( p=${pids[${#pids[@]}-1]}; while kill -0 "$p" 2>/dev/null; do sleep 1; done; echo $(( $(date +%s) - t0 )) > "$dir/status.d/$seat.secs" ) &
+  watchers+=("$!")
 }
 
 # claude: prompt on stdin; no hooks, no user settings, no MCP, no skills, no transcript, capped spend; no file tools
@@ -212,7 +216,8 @@ else
     --mode plan --model "$agy_m" --print-timeout "$((limit + 60))s"
 fi
 
-usable() { grep -qiE '^#{1,4} *\**Position\**:? *$' "$1" 2>/dev/null && grep -qiE '^#{1,4} *\**Confidence\**:? *$' "$1" 2>/dev/null; }
+# the heading word is what counts: "## Position", "## **Position**", "## Position — SHIP", "## Confidence: high"
+usable() { grep -qiE '^#{1,4} *\**Position([^A-Za-z]|$)' "$1" 2>/dev/null && grep -qiE '^#{1,4} *\**Confidence([^A-Za-z]|$)' "$1" 2>/dev/null; }
 
 [ ${#pids[@]} -gt 0 ] && for i in "${!pids[@]}"; do   # guarded: an empty array under set -u aborts bash 3.2
   wait "${pids[$i]}"; rc=$?; seat=${started[$i]}
@@ -230,12 +235,9 @@ print(r[0]["response"])' "$dir/agy.log" > "$dir/agy.md" 2>> "$dir/agy.err" || rc
     0) if usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;;
     *) echo "exit:$rc" ;;
   esac > "status.d/$seat"
-  # seconds from launch to the seat's last write; wait order would otherwise charge a fast seat the slow one's time
-  python3 -c 'import os,sys
-f=[p for p in sys.argv[2:] if os.path.exists(p)]
-print(max(0,int(max(map(os.path.getmtime,f))-int(sys.argv[1]))) if f else "")' "$t0" "$dir/$seat.md" "$dir/$seat.log" "$dir/$seat.err" > "status.d/$seat.secs" 2>/dev/null
 done
 pids=()
+[ ${#watchers[@]} -gt 0 ] && wait "${watchers[@]}" 2>/dev/null; watchers=()
 
 for s in claude codex agy; do printf '%s\t%s\n' "$s" "$(cat "status.d/$s")"; done > status.tsv
 for s in claude codex agy; do
