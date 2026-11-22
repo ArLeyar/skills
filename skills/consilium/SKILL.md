@@ -23,7 +23,7 @@ Panel and how each is reached (measured 2026-09-16; transport lessons taken from
 |------|-------|------|-------|
 | claude | Claude Opus 5.5 (`--model claude-opus-5-5`, `--effort high`; medium tier `--effort medium`) | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default 5 USD) |
 | codex | GPT-6 Astra (`gpt-6-astra`) | `codex exec -s read-only --ephemeral`, brief on stdin | shell without network or writes; user config and rules ignored, effort high set explicitly |
-| agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
+| agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
 
 Tiers, second argument of `run.sh` (default `high`):
 
@@ -31,7 +31,7 @@ Tiers, second argument of `run.sh` (default `high`):
 |------|--------|-------|-----|------|
 | high | opus 5.5, effort high | gpt-6-astra | gemini-4-neon-xhigh | default: decisions, research, anything that ships |
 | medium | opus 5.5, effort medium | gpt-6.1-sol | gemini-4-neon-high | routine review, a second round, cost matters |
-| low | sonnet | gpt-6-luna | gemini-3.8-flash-low | smoke-testing a brief; rarely worth a panel |
+| low | sonnet | gpt-6-luna | gemini-4-hydrogen-low | smoke-testing a brief; rarely worth a panel |
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /
 `CONSILIUM_AGY_MODEL` (claude seat effort: `CONSILIUM_CLAUDE_EFFORT`), drop a seat with `CONSILIUM_SKIP="codex,agy"`. What actually ran, per seat,
@@ -42,7 +42,7 @@ The agy seat runs Gemini 4 Neon, the strongest Gemini that `agy models` listed o
 Carbon, the top of the family, is not offered through agy. Neon at XHigh thinks for a long time:
 on a search-heavy brief it hit the 540 s deadline while the same seat answered a strategy brief in
 time. A seat that keeps timing out is swapped per run with `CONSILIUM_AGY_MODEL=gemini-4-neon-high`
-or `gemini-3.8-flash-high`. Only an id that `agy models` prints is valid here; on an account that
+or `gemini-4-hydrogen-high`. Only an id that `agy models` prints is valid here; on an account that
 does not list Neon, set `CONSILIUM_AGY_MODEL` to one it does.
 
 **Accounts, when a machine has more than one.** Out of the box the seats are plain `claude` and
