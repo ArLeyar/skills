@@ -56,8 +56,8 @@ tier=${2:-high}
 cfg=${CONSILIUM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/consilium.env}
 if [ -f "$cfg" ]; then
   preset=()
-  for v in CONSILIUM_PROFILE CONSILIUM_PROFILE_ROOT CONSILIUM_PROFILE_NAME; do
-    [ -n "${!v-}" ] && preset+=("$v=${!v}")
+  for v in $(compgen -v CONSILIUM_); do   # every CONSILIUM_* the call set, empty values included
+    preset+=("$v=${!v}")
   done
   . "$cfg" || { echo "could not read $cfg" >&2; exit 2; }
   if [ "${#preset[@]}" -gt 0 ]; then for kv in "${preset[@]}"; do export "$kv"; done; fi   # quoted: a path may hold spaces
@@ -154,13 +154,14 @@ wdroot=$(mktemp -d "${TMPDIR:-/tmp}/consilium-wd.XXXXXX") || { echo "mktemp fail
 # measured to deliver part of the prompt and report SUCCESS, so that seat is refused instead.
 agy_state=""
 case "$skip" in *",agy,"*) ;; *)
-  if [ "$(wc -c < brief.md)" -gt 165000 ]; then agy_state=brief-too-large
-  else
-    python3 -c 'import json,sys
+  # ensure_ascii=False: escaped, a Cyrillic brief triples in size and crosses the limit unnoticed. The limit is
+  # checked on the message actually sent, not on the brief.
+  python3 -c 'import json,sys
 c=open(sys.argv[1],encoding="utf-8",newline="",errors="surrogateescape").read()
-json.dump({"event":"user","message":{"role":"user","content":c}},sys.stdout); sys.stdout.write("\n")' brief.md > "$wdroot/agy.ndjson" \
-      || { echo "could not build agy's stream-json message" >&2; rm -rf "$wdroot"; exit 2; }
-  fi ;;
+sys.stdout.reconfigure(encoding="utf-8",errors="surrogateescape")
+json.dump({"event":"user","message":{"role":"user","content":c}},sys.stdout,ensure_ascii=False); sys.stdout.write("\n")' brief.md > "$wdroot/agy.ndjson" \
+    || { echo "could not build agy's stream-json message" >&2; rm -rf "$wdroot"; exit 2; }
+  [ "$(wc -c < "$wdroot/agy.ndjson")" -gt 165000 ] && agy_state=brief-too-large ;;
 esac
 echo "tier=$tier timeout=${limit}s profile=$profile${read_dir:+ read=$read_dir}" > panel.txt
 
@@ -211,9 +212,9 @@ else
     --mode plan --model "$agy_m" --print-timeout "$((limit + 60))s"
 fi
 
-usable() { grep -qiE '^#{1,4} *Position\**:? *$' "$1" 2>/dev/null && grep -qiE '^#{1,4} *Confidence\**:? *$' "$1" 2>/dev/null; }
+usable() { grep -qiE '^#{1,4} *\**Position\**:? *$' "$1" 2>/dev/null && grep -qiE '^#{1,4} *\**Confidence\**:? *$' "$1" 2>/dev/null; }
 
-for i in "${!pids[@]}"; do
+[ ${#pids[@]} -gt 0 ] && for i in "${!pids[@]}"; do   # guarded: an empty array under set -u aborts bash 3.2
   wait "${pids[$i]}"; rc=$?; seat=${started[$i]}
   if [ "$seat" = agy ] && [ "$rc" -eq 0 ]; then
     # exactly one result event, status SUCCESS, non-empty response — anything else is no-result, whatever the exit code
