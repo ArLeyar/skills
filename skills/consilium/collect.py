@@ -23,6 +23,15 @@ def events(path):
                 yield e
 
 
+def num(d, key):
+    v = d.get(key)
+    return v if isinstance(v, (int, float)) else 0
+
+
+def why(msg):  # lands in <seat>.err: a seat that ends without an answer says so on stdout, which nobody reads
+    print(msg, file=sys.stderr)
+
+
 def claude(evs):
     final, last, facts, flying = None, "", {}, []
     for e in evs:
@@ -31,24 +40,28 @@ def claude(evs):
             if ev.get("type") == "message_start":
                 flying = []
             elif ev.get("type") == "content_block_delta" and (ev.get("delta") or {}).get("type") == "text_delta":
-                flying.append(ev["delta"].get("text", ""))
+                flying.append(str(ev["delta"].get("text") or ""))
         elif e.get("type") == "assistant":
             flying = []
-            text = "".join(b.get("text", "") for b in e.get("message", {}).get("content", []) if b.get("type") == "text")
+            blocks = (e.get("message") or {}).get("content") or []
+            text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
             if text.strip():
                 last = text
         elif e.get("type") == "result":
             u = e.get("usage") or {}
             facts = {
-                "in": u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0),
-                "out": u.get("output_tokens", 0),
-                "usd": round(e.get("total_cost_usd") or 0, 2),
-                "web": sum((u.get("server_tool_use") or {}).values()),
+                "in": num(u, "input_tokens") + num(u, "cache_creation_input_tokens") + num(u, "cache_read_input_tokens"),
+                "out": num(u, "output_tokens"),
+                "usd": round(num(e, "total_cost_usd"), 3),
+                "web": sum(v for v in (u.get("server_tool_use") or {}).values() if isinstance(v, (int, float))),
                 "denied": len(e.get("permission_denials") or []),
             }
-            if not e.get("is_error") and str(e.get("result") or "").strip():
+            if not e.get("is_error") and isinstance(e.get("result"), str) and e["result"].strip():
                 final = e["result"]
-    return final, "".join(flying) or last, facts
+            else:
+                why(f"claude result: subtype={e.get('subtype')} is_error={e.get('is_error')} {str(e.get('result'))[:300]}")
+    fly = "".join(flying)
+    return final, (fly if fly.strip() else last), facts
 
 
 def codex(evs):
@@ -59,8 +72,11 @@ def codex(evs):
             last = item["text"]
         elif e.get("type") == "turn.completed":
             u = e.get("usage") or {}
-            facts = {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0)}
+            facts = {"in": num(u, "input_tokens"), "out": num(u, "output_tokens")}
             done = True
+        elif e.get("type") in ("turn.failed", "error"):
+            done = False
+            why(f"codex {e.get('type')}: {json.dumps(e)[:300]}")
     return (last if done and last else None), last, facts
 
 
@@ -70,14 +86,16 @@ def agy(evs):
         if e.get("event") == "step_update":
             s = e.get("step_update") or {}
             if s.get("step_type") == "agent_response":
-                parts.append(s.get("text_delta") or "")
+                parts.append(str(s.get("text_delta") or ""))
         elif e.get("event") == "result":
             results += 1
-            r = e.get("result") or {}
+            r = e.get("result") if isinstance(e.get("result"), dict) else {}
             u = r.get("usage") or {}
-            facts = {"in": u.get("input_tokens", 0), "out": u.get("output_tokens", 0)}
+            facts = {"in": num(u, "input_tokens"), "out": num(u, "output_tokens")}
             # agy exits 0 on CANCELED: only the status field says whether this is an answer
-            final = r.get("response") if r.get("status") == "SUCCESS" and str(r.get("response") or "").strip() else None
+            final = r["response"] if r.get("status") == "SUCCESS" and isinstance(r.get("response"), str) and r["response"].strip() else None
+            if final is None:
+                why(f"agy result: status={r.get('status')}")
     return (final if results == 1 else None), "".join(parts), facts
 
 

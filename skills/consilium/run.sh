@@ -8,7 +8,7 @@
 #          <dir>/<seat>.err  stderr;  <dir>/<seat>.log  the seat's raw JSON event stream
 #          <dir>/status.tsv  seat<TAB>state   state = ok | no-position | timeout-partial | timeout | exit:<n> | no-result | skipped | missing:<cmd> | brief-too-large
 #          <dir>/panel.txt   tier, deadline, and per seat the model, final state, seconds, tokens, cost (written after the run)
-#   exit   0 = at least one usable answer, 1 = seats ran and none is usable, 2 = refused before any paid call
+#   exit   0 = at least one usable answer (ok, or timeout-partial carrying both headings), 1 = seats ran and none is usable, 2 = refused before any paid call
 #          <dir>/panel.txt also carries seconds per seat; one line per run is appended to
 #          ${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv
 # env:    CONSILIUM_SKIP="codex,agy" (or space-separated)   CONSILIUM_TIMEOUT=<seconds per seat, 60..3600>
@@ -45,9 +45,12 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 case "${1:-}" in
   --tiers) sed -n '/^case "\$tier" in/,/^esac/p' "${BASH_SOURCE[0]}" | grep -E '^  [a-z]+\) ' | sed 's/ ;;$//'; exit 0 ;;
   --check) have=$(agy models 2>/dev/null) || { echo "agy models failed" >&2; exit 2; }
-    for id in $(bash "${BASH_SOURCE[0]}" --tiers | grep -o 'agy_m=[^;]*' | cut -d= -f2 | sort -u); do
-      if grep -q -- "$id" <<<"$have"; then echo "agy $id listed"; else echo "agy $id NOT LISTED on this account"; fi
-    done; exit 0 ;;
+    ids="$(bash "${BASH_SOURCE[0]}" --tiers | grep -o 'agy_m=[^;]*' | cut -d= -f2 | sort -u) ${CONSILIUM_AGY_MODEL:-}"
+    bad=0; n=0
+    for id in $ids; do n=$((n + 1))   # exact id in the first column, not a substring
+      if cut -f1 <<<"$have" | grep -qxF -- "$id"; then echo "agy $id listed"; else echo "agy $id NOT LISTED on this account"; bad=1; fi
+    done
+    [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]; exit $? ;;
 esac
 [ $# -ge 1 ] || { echo "usage: run.sh <dir> [ultra|max|high|medium|low]" >&2; exit 2; }
 dir=$(cd -- "$1" 2>/dev/null && pwd -P) || { echo "no such dir: $1" >&2; exit 2; }
@@ -111,7 +114,8 @@ cd "$dir" || exit 2
 [ -s brief.md ] || { echo "no brief at $dir/brief.md" >&2; exit 2; }
 mkdir status.d 2>/dev/null || { echo "$dir already holds a run; use a fresh dir" >&2; exit 2; }   # atomic claim, kept after the run
 trap 'rm -rf status.d' EXIT   # a refusal before launch leaves no run marker; replaced by cleanup once seats start
-command -v python3 >/dev/null || { echo "python3 missing; needed to build and read agy's stream-json" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "python3 missing; needed to build and read the seats' JSON streams" >&2; exit 2; }
+[ -f "$here/collect.py" ] || { echo "collect.py missing next to run.sh; without it no answer can be read" >&2; exit 2; }
 # GNU timeout when present; stock macOS has none, so python3 (required anyway) stands in with the same exit codes
 T=$(command -v timeout || command -v gtimeout)
 if [ -n "$T" ] && "$T" --version 2>/dev/null | grep -q GNU; then TO=("$T"); else TO=(python3 "$here/deadline.py"); fi
@@ -191,8 +195,9 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
   ( cd "${read_dir:-$wdroot/$seat}" && seat_account "$seat" && exec "${TO[@]}" -k 30 "$limit" "$@" ) > "$dir/$out" 2> "$dir/$seat.err" < "$in" &
   pids+=("$!"); started+=("$seat")
   # a watcher stamps the seat's own finish time: the wait loop below is sequential and would otherwise charge a
-  # fast seat the slow one's seconds. The seat stays a direct child, so cleanup's kill still reaches it.
-  ( p=${pids[${#pids[@]}-1]}; while kill -0 "$p" 2>/dev/null; do sleep 1; done; echo $(( $(date +%s) - t0 )) > "$dir/status.d/$seat.secs" ) &
+  # fast seat the slow one's seconds. The seat stays a direct child, so cleanup's kill still reaches it. ps and
+  # not kill -0: a finished seat is a zombie until the loop reaches it, and kill -0 still succeeds on a zombie.
+  ( p=${pids[${#pids[@]}-1]}; while :; do case $(ps -o stat= -p "$p" 2>/dev/null) in ''|Z*) break ;; esac; sleep 1; done; echo $(( $(date +%s) - t0 )) > "$dir/status.d/$seat.secs" ) &
   watchers+=("$!")
 }
 
@@ -227,7 +232,9 @@ usable() { grep -qiE '^#{1,4} *\**Position([^A-Za-z]|$)' "$1" 2>/dev/null && gre
   # collect.py: 0 = the seat's own final answer, 3 = partial text of a seat that never finished, 1 = nothing
   python3 "$here/collect.py" "$seat" "$dir/$seat.log" "$dir/$seat.md" > "status.d/$seat.meta" 2>> "$dir/$seat.err"; got=$?
   case "$rc" in
-    124|137) [ "$got" -eq 3 ] && echo timeout-partial || echo timeout ;;   # 124 = deadline; 137 = KILL after TERM was ignored. 143 stays exit:143: the CLI may exit so itself
+    # 124 = deadline; 137 = KILL after TERM was ignored. 143 stays exit:143: the CLI may exit so itself.
+    # got=0 at the deadline: the seat had finished its answer and hung on the way out. That is an answer.
+    124|137) case "$got" in 0) if usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;; 3) echo timeout-partial ;; *) echo timeout ;; esac ;;
     0) if [ "$got" -ne 0 ]; then echo no-result; elif usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;;
     *) echo "exit:$rc" ;;
   esac > "status.d/$seat"
@@ -247,4 +254,7 @@ cat panel.txt
 logdir=${XDG_STATE_HOME:-$HOME/.local/state}/consilium
 mkdir -p "$logdir" 2>/dev/null && printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tier" "$(wc -c < brief.md | tr -d ' ')" \
   "$(tail -n +2 panel.txt | tr '\n' ' ')" "$dir" >> "$logdir/runs.tsv" 2>/dev/null
-grep -q $'\tok$' status.tsv || exit 1
+# usable = an ok seat, or a seat cut off at the deadline whose text already carries both headings
+grep -q $'\tok$' status.tsv && exit 0
+for s in claude codex agy; do [ "$(cat "status.d/$s")" = timeout-partial ] && usable "$dir/$s.md" && exit 0; done
+exit 1

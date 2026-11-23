@@ -20,9 +20,14 @@ def test_collect():
     a = {"type": "assistant", "message": {"content": [{"type": "text", "text": "draft"}]}}
     r = {"type": "result", "result": "final", "total_cost_usd": 0.126, "permission_denials": [{}],
          "usage": {"input_tokens": 2, "cache_read_input_tokens": 8, "output_tokens": 5}}
-    assert run("claude", [a, r]) == (0, "final\n", "in=10 out=5 usd=0.13 web=0 denied=1")
+    assert run("claude", [a, r]) == (0, "final\n", "in=10 out=5 usd=0.126 web=0 denied=1")
     assert run("claude", [a], torn='{"type":"assi')[:2] == (3, "draft\n")
     assert run("claude", [])[:2] == (1, None)
+    nulls = {"type": "result", "result": "final", "total_cost_usd": None, "usage": {"input_tokens": None, "server_tool_use": None}}
+    assert run("claude", [{"type": "assistant", "message": None}, nulls])[:2] == (0, "final\n")
+    blank = [{"type": "stream_event", "event": {"type": "message_start"}},
+             {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "\n"}}}]
+    assert run("claude", [a] + blank)[:2] == (3, "draft\n")
     fly = [{"type": "stream_event", "event": {"type": "message_start"}},
            {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "half"}}}]
     assert run("claude", [a] + fly)[:2] == (3, "half\n")
