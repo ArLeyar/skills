@@ -2,19 +2,15 @@
 # consilium runner: one brief, three models in parallel, arranged to work blind, one answer file per model.
 # usage: run.sh <dir> [ultra|max|high|medium|low]     (tier default: high; <dir> holds brief.md and no earlier run)
 #   reads  <dir>/brief.md
-#   writes <dir>/{claude,codex,agy}.md  answers
-#          <dir>/<seat>.err  stderr;  <dir>/codex.log and <dir>/agy.log  raw transcripts
-#          <dir>/status.tsv  seat<TAB>state   state = ok | no-position | timeout | exit:<n> | no-result | skipped | missing:<cmd> | brief-too-large
-#          <dir>/panel.txt   tier, deadline, and per seat the model and its final state (written after the run)
-#   exit   0 = at least one usable answer, 1 = seats ran and none is usable, 2 = refused before any paid call
+#        run.sh --tiers    print the tier table (the case statement below is the only copy of it)
+#        run.sh --check    check every tier's agy model id against what `agy models` lists on this account
+#   writes <dir>/{claude,codex,agy}.md  answers, extracted from the event streams by collect.py
+#          <dir>/<seat>.err  stderr;  <dir>/<seat>.log  the seat's raw JSON event stream
+#          <dir>/status.tsv  seat<TAB>state   state = ok | no-position | timeout-partial | timeout | exit:<n> | no-result | skipped | missing:<cmd> | brief-too-large
+#          <dir>/panel.txt   tier, deadline, and per seat the model, final state, seconds, tokens, cost (written after the run)
+#   exit   0 = at least one usable answer (ok, or timeout-partial carrying both headings), 1 = seats ran and none is usable, 2 = refused before any paid call
 #          <dir>/panel.txt also carries seconds per seat; one line per run is appended to
 #          ${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv
-# tiers:  seat      claude (model/effort)       codex (model/effort)   agy                   deadline  claude budget
-#         ultra  = claude-fable-5-2 / max     / gpt-6.2-astra / ultra / gemini-4-neon-xhigh    2400 s    30 USD
-#         max    = claude-fable-5-2 / high    / gpt-6.2-astra / max   / gemini-4-neon-xhigh    1500 s    15 USD
-#         high   = claude-opus-5-5  / high    / gpt-6.2-astra / high  / gemini-4-neon-xhigh     900 s     5 USD
-#         medium = claude-opus-5-5  / medium  / gpt-6.2-sol   / high  / gemini-4-neon-high      540 s     5 USD
-#         low    = sonnet           / default / gpt-6-luna    / medium/ gemini-4-hydrogen-low   180 s     5 USD
 # env:    CONSILIUM_SKIP="codex,agy" (or space-separated)   CONSILIUM_TIMEOUT=<seconds per seat, 60..3600>
 #         CONSILIUM_CLAUDE_BUDGET=<USD>   CONSILIUM_{CLAUDE,CODEX,AGY}_MODEL override one seat of any tier
 #         CONSILIUM_CLAUDE_EFFORT=low|medium|high|xhigh|max   override the claude seat's effort (empty = CLI default)
@@ -46,11 +42,7 @@
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
-[ $# -ge 1 ] || { echo "usage: run.sh <dir> [ultra|max|high|medium|low]" >&2; exit 2; }
-dir=$(cd -- "$1" 2>/dev/null && pwd -P) || { echo "no such dir: $1" >&2; exit 2; }
-tier=${2:-high}
-
-# Per-machine defaults, if the caller has a config file. Sourced BEFORE the profile is resolved, and an
+# Per-machine defaults, if the caller has a config file. Sourced BEFORE --check and the profile are resolved, and an
 # environment variable that was already set is restored afterwards: the call wins over the file, always,
 # or a single run could not be forced onto the ordinary account.
 cfg=${CONSILIUM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/consilium.env}
@@ -62,6 +54,20 @@ if [ -f "$cfg" ]; then
   . "$cfg" || { echo "could not read $cfg" >&2; exit 2; }
   if [ "${#preset[@]}" -gt 0 ]; then for kv in "${preset[@]}"; do export "$kv"; done; fi   # quoted: a path may hold spaces
 fi
+
+case "${1:-}" in
+  --tiers) sed -n '/^case "\$tier" in/,/^esac/p' "${BASH_SOURCE[0]}" | grep -E '^  [a-z]+\) ' | sed 's/ ;;$//'; exit 0 ;;
+  --check) have=$(agy models 2>/dev/null) || { echo "agy models failed" >&2; exit 2; }
+    ids="$(bash "${BASH_SOURCE[0]}" --tiers | grep -o 'agy_m=[^;]*' | cut -d= -f2 | sort -u) ${CONSILIUM_AGY_MODEL:-}"
+    bad=0; n=0
+    for id in $ids; do n=$((n + 1))   # exact id in the first column, not a substring
+      if cut -f1 <<<"$have" | grep -qxF -- "$id"; then echo "agy $id listed"; else echo "agy $id NOT LISTED on this account"; bad=1; fi
+    done
+    [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]; exit $? ;;
+esac
+[ $# -ge 1 ] || { echo "usage: run.sh <dir> [ultra|max|high|medium|low]" >&2; exit 2; }
+dir=$(cd -- "$1" 2>/dev/null && pwd -P) || { echo "no such dir: $1" >&2; exit 2; }
+tier=${2:-high}
 
 # Resolved from the CALLER'S cwd, so before the cd below and before anything is spent.
 here=$(pwd -P)
@@ -108,7 +114,8 @@ cd "$dir" || exit 2
 [ -s brief.md ] || { echo "no brief at $dir/brief.md" >&2; exit 2; }
 mkdir status.d 2>/dev/null || { echo "$dir already holds a run; use a fresh dir" >&2; exit 2; }   # atomic claim, kept after the run
 trap 'rm -rf status.d' EXIT   # a refusal before launch leaves no run marker; replaced by cleanup once seats start
-command -v python3 >/dev/null || { echo "python3 missing; needed to build and read agy's stream-json" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "python3 missing; needed to build and read the seats' JSON streams" >&2; exit 2; }
+[ -f "$here/collect.py" ] || { echo "collect.py missing next to run.sh; without it no answer can be read" >&2; exit 2; }
 # GNU timeout when present; stock macOS has none, so python3 (required anyway) stands in with the same exit codes
 T=$(command -v timeout || command -v gtimeout)
 if [ -n "$T" ] && "$T" --version 2>/dev/null | grep -q GNU; then TO=("$T"); else TO=(python3 "$here/deadline.py"); fi
@@ -188,8 +195,9 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
   ( cd "${read_dir:-$wdroot/$seat}" && seat_account "$seat" && exec "${TO[@]}" -k 30 "$limit" "$@" ) > "$dir/$out" 2> "$dir/$seat.err" < "$in" &
   pids+=("$!"); started+=("$seat")
   # a watcher stamps the seat's own finish time: the wait loop below is sequential and would otherwise charge a
-  # fast seat the slow one's seconds. The seat stays a direct child, so cleanup's kill still reaches it.
-  ( p=${pids[${#pids[@]}-1]}; while kill -0 "$p" 2>/dev/null; do sleep 1; done; echo $(( $(date +%s) - t0 )) > "$dir/status.d/$seat.secs" ) &
+  # fast seat the slow one's seconds. The seat stays a direct child, so cleanup's kill still reaches it. ps and
+  # not kill -0: a finished seat is a zombie until the loop reaches it, and kill -0 still succeeds on a zombie.
+  ( p=${pids[${#pids[@]}-1]}; while :; do case $(ps -o stat= -p "$p" 2>/dev/null) in ''|Z*) break ;; esac; sleep 1; done; echo $(( $(date +%s) - t0 )) > "$dir/status.d/$seat.secs" ) &
   watchers+=("$!")
 }
 
@@ -199,16 +207,16 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
 # seat ran without the web until 2026-11-23 while the docs said it had it.
 claude_tools="WebSearch,WebFetch"; claude_read=()
 [ -n "$read_dir" ] && { claude_tools="Read,Grep,Glob,WebSearch,WebFetch"; claude_read=(--add-dir "$read_dir"); }
-run claude claude.md brief.md claude -p --model "$claude_m" ${claude_e:+--effort "$claude_e"} --permission-mode dontAsk --permission-prompts none \
+run claude claude.log brief.md claude -p --output-format stream-json --verbose --include-partial-messages --model "$claude_m" ${claude_e:+--effort "$claude_e"} --permission-mode dontAsk --permission-prompts none \
   --tools "$claude_tools" --allowedTools "$claude_tools" ${claude_read[@]+"${claude_read[@]}"} --setting-sources "" --strict-mcp-config --disable-slash-commands \
   --no-session-persistence --max-budget-usd "$budget"
 # codex: prompt on stdin via "-"; no user config or rules, effort set here since the config is ignored;
 # web_search="live" gives the seat the native search tool (the sandbox still has no shell network);
-# -o carries the clean final message, stdout is the transcript (codex.log)
+# --json makes stdout the event stream (codex.log): the answer, a partial one at the deadline, and token usage
 run codex codex.log brief.md codex exec --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules \
-  -C "${read_dir:-$wdroot/codex}" -s read-only --color never -m "$codex_m" -c "model_reasoning_effort=\"$codex_e\"" -c 'web_search="live"' -o "$dir/codex.md" -
+  -C "${read_dir:-$wdroot/codex}" -s read-only --color never -m "$codex_m" -c "model_reasoning_effort=\"$codex_e\"" -c 'web_search="live"' --json -
 # agy: the NDJSON message built above on stdin; --print='' MUST stay attached (as two words --print eats the next
-# flag as its prompt); output is the NDJSON stream, parsed after the run. --print-timeout sits ABOVE the deadline
+# flag as its prompt); output is the NDJSON stream, read by collect.py after the run. --print-timeout sits ABOVE the deadline
 # so the deadline wrapper is the only authority. --disable-slash-commands is deliberately absent: it switches --mode plan off.
 if [ -n "$agy_state" ]; then echo "$agy_state" > status.d/agy
 else
@@ -221,33 +229,32 @@ usable() { grep -qiE '^#{1,4} *\**Position([^A-Za-z]|$)' "$1" 2>/dev/null && gre
 
 [ ${#pids[@]} -gt 0 ] && for i in "${!pids[@]}"; do   # guarded: an empty array under set -u aborts bash 3.2
   wait "${pids[$i]}"; rc=$?; seat=${started[$i]}
-  if [ "$seat" = agy ] && [ "$rc" -eq 0 ]; then
-    # exactly one result event, status SUCCESS, non-empty response — anything else is no-result, whatever the exit code
-    python3 -c 'import json,sys
-r=[e.get("result") for e in (json.loads(l) for l in open(sys.argv[1],encoding="utf-8") if l.strip()) if isinstance(e,dict) and e.get("event")=="result"]
-ok=len(r)==1 and isinstance(r[0],dict) and r[0].get("status")=="SUCCESS" and str(r[0].get("response","")).strip()
-if not ok: print("agy: no single SUCCESS result with a response", file=sys.stderr); sys.exit(1)
-print(r[0]["response"])' "$dir/agy.log" > "$dir/agy.md" 2>> "$dir/agy.err" || rc=no-result
-  fi
+  # collect.py: 0 = the seat's own final answer, 3 = partial text of a seat that never finished, 1 = nothing
+  python3 "$here/collect.py" "$seat" "$dir/$seat.log" "$dir/$seat.md" > "status.d/$seat.meta" 2>> "$dir/$seat.err"; got=$?
   case "$rc" in
-    124|137) echo timeout ;;   # 124 = deadline; 137 = timeout's own KILL after TERM was ignored. 143 stays exit:143: the CLI may exit so itself
-    no-result) echo no-result ;;
-    0) if usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;;
+    # 124 = deadline; 137 = KILL after TERM was ignored. 143 stays exit:143: the CLI may exit so itself.
+    # got=0 at the deadline: the seat had finished its answer and hung on the way out. That is an answer.
+    124|137) case "$got" in 0) if usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;; 3) echo timeout-partial ;; *) echo timeout ;; esac ;;
+    0) if [ "$got" -ne 0 ]; then echo no-result; elif usable "$dir/$seat.md"; then echo ok; else echo no-position; fi ;;
     *) echo "exit:$rc" ;;
   esac > "status.d/$seat"
 done
 pids=()
 [ ${#watchers[@]} -gt 0 ] && wait "${watchers[@]}" 2>/dev/null; watchers=()
 
-for s in claude codex agy; do printf '%s\t%s\n' "$s" "$(cat "status.d/$s")"; done > status.tsv
+for s in claude codex agy; do printf '%s\t%s\n' "$s" "$(cat "status.d/$s")"; done > status.tsv.tmp && mv status.tsv.tmp status.tsv   # never seen half-written
 for s in claude codex agy; do
   case "$s" in claude) m=$claude_m${claude_e:+/effort=$claude_e} ;; codex) m=$codex_m/effort=$codex_e ;; agy) m=$agy_m ;; esac
   secs=$(cat "status.d/$s.secs" 2>/dev/null)
-  printf '%s=%s %s%s\n' "$s" "$m" "$(cat "status.d/$s")" "${secs:+ ${secs}s}"
+  meta=$(cat "status.d/$s.meta" 2>/dev/null)
+  printf '%s=%s %s%s%s\n' "$s" "$m" "$(cat "status.d/$s")" "${secs:+ ${secs}s}" "${meta:+ $meta}"
 done >> panel.txt
 cat panel.txt
 # One line per run, kept outside the temp dir: the only way to see later which seat times out and how long tiers take.
 logdir=${XDG_STATE_HOME:-$HOME/.local/state}/consilium
 mkdir -p "$logdir" 2>/dev/null && printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tier" "$(wc -c < brief.md | tr -d ' ')" \
   "$(tail -n +2 panel.txt | tr '\n' ' ')" "$dir" >> "$logdir/runs.tsv" 2>/dev/null
-grep -q $'\tok$' status.tsv || exit 1
+# usable = an ok seat, or a seat cut off at the deadline whose text already carries both headings
+grep -q $'\tok$' status.tsv && exit 0
+for s in claude codex agy; do [ "$(cat "status.d/$s")" = timeout-partial ] && usable "$dir/$s.md" && exit 0; done
+exit 1
