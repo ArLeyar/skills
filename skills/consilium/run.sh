@@ -42,6 +42,19 @@
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
+# Per-machine defaults, if the caller has a config file. Sourced BEFORE --check and the profile are resolved, and an
+# environment variable that was already set is restored afterwards: the call wins over the file, always,
+# or a single run could not be forced onto the ordinary account.
+cfg=${CONSILIUM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/consilium.env}
+if [ -f "$cfg" ]; then
+  preset=()
+  for v in $(compgen -v CONSILIUM_); do   # every CONSILIUM_* the call set, empty values included
+    preset+=("$v=${!v}")
+  done
+  . "$cfg" || { echo "could not read $cfg" >&2; exit 2; }
+  if [ "${#preset[@]}" -gt 0 ]; then for kv in "${preset[@]}"; do export "$kv"; done; fi   # quoted: a path may hold spaces
+fi
+
 case "${1:-}" in
   --tiers) sed -n '/^case "\$tier" in/,/^esac/p' "${BASH_SOURCE[0]}" | grep -E '^  [a-z]+\) ' | sed 's/ ;;$//'; exit 0 ;;
   --check) have=$(agy models 2>/dev/null) || { echo "agy models failed" >&2; exit 2; }
@@ -55,19 +68,6 @@ esac
 [ $# -ge 1 ] || { echo "usage: run.sh <dir> [ultra|max|high|medium|low]" >&2; exit 2; }
 dir=$(cd -- "$1" 2>/dev/null && pwd -P) || { echo "no such dir: $1" >&2; exit 2; }
 tier=${2:-high}
-
-# Per-machine defaults, if the caller has a config file. Sourced BEFORE the profile is resolved, and an
-# environment variable that was already set is restored afterwards: the call wins over the file, always,
-# or a single run could not be forced onto the ordinary account.
-cfg=${CONSILIUM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/consilium.env}
-if [ -f "$cfg" ]; then
-  preset=()
-  for v in $(compgen -v CONSILIUM_); do   # every CONSILIUM_* the call set, empty values included
-    preset+=("$v=${!v}")
-  done
-  . "$cfg" || { echo "could not read $cfg" >&2; exit 2; }
-  if [ "${#preset[@]}" -gt 0 ]; then for kv in "${preset[@]}"; do export "$kv"; done; fi   # quoted: a path may hold spaces
-fi
 
 # Resolved from the CALLER'S cwd, so before the cd below and before anything is spent.
 here=$(pwd -P)

@@ -10,7 +10,7 @@ verification alone cost about 400 thousand tokens.
 Judgment questions ("which of these should I pick, and why") stay on the plain flow. Split a mixed
 task: fact search here first, then a plain panel on the verified list.
 
-## Step 1. Propose, at `medium`
+## Step 1. Propose, at `low`
 
 The seats nominate, they do not prove. Brief as in the main flow, with this return block:
 
