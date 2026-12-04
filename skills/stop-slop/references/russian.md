@@ -51,7 +51,7 @@ Constructions that are natural in English and read as translation in Russian.
 | Label | Pattern | Fix |
 |---|---|---|
 | strict | Trouble, then an optimistic turn: `Несмотря на определённые трудности, результаты обнадёживают` | Both halves as the facts the author gave: `Сроки сорвали на две недели, клиентов удержали всех`. |
-| strict | Paired ranges for scale: `от стартапов до корпораций, от локальных проектов до глобальных` | The count when the author has it (`12 стартапов и три банка`); otherwise one plain range (`от стартапов до корпораций`). |
+| strict | Paired ranges for scale: `от стартапов до корпораций, от локальных проектов до глобальных` | The count when the author has it (`12 стартапов и три банка`); otherwise one plain sentence that keeps every dimension: `Работаем со стартапами и корпорациями, над локальными и глобальными проектами`. A range goes only when it repeats another. |
 | strict | Three synonyms for one thing in a paragraph: `клиент … заказчик … покупатель` | One term, repeated. Repetition is clearer than variety here. |
 | by meaning | `не только X, но и Y`; a run of `Без X. Без Y. Без Z.` | Fine when X and Y are two different real things and removing the phrase loses a fact. A finding when Y restates X. |
 | by meaning | Cinematic opening: `Воскресенье, десять вечера. Ты открываешь ноутбук…` | Open with what happened or what the text is for. Fine in a story the author is telling about a real evening. |
