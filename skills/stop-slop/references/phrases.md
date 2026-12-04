@@ -58,6 +58,12 @@ Add no meaning. Delete.
 | Spearheading | Leading |
 | Holistic | Complete, full |
 | Multifaceted | Complex |
+| Paradigm shift | Change |
+| Cutting-edge | New, modern |
+| Groundbreaking | New, first |
+| Ever-evolving | Changing |
+| Pivotal | Important |
+| Transformative | (be specific about what changed) |
 
 ## Resume / CV Killers (2026 AI-Fingerprint List)
 
@@ -102,12 +108,6 @@ Never upgrade involvement level during rewrite:
 - Every bullet starts with a power verb → humans vary (`Built X` / `When Y broke, fixed Z` / `Result: Q`)
 - Perfect JD-resume alignment with no original content → flag for "hallucinated coverage"
 - Smoothed-over employment gaps with no actual gap → recruiter cross-checks LinkedIn
-| Paradigm shift | Change |
-| Cutting-edge | New, modern |
-| Groundbreaking | New, first |
-| Ever-evolving | Changing |
-| Pivotal | Important |
-| Transformative | (be specific about what changed) |
 
 ## Adverbs
 

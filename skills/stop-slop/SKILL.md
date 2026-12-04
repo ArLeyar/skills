@@ -30,6 +30,8 @@ Eliminate predictable AI writing patterns from prose.
 
 8. **Cut quotables.** If it sounds like a pull-quote, rewrite it.
 
+**Russian text:** read [references/russian.md](references/russian.md) first. It carries the Russian patterns and says which rules above and which Quick Checks below are English-only.
+
 ## Quick Checks
 
 Before delivering prose:

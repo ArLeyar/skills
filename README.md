@@ -116,7 +116,7 @@ Sending a bare path to an audio file is enough to trigger it — no command need
 
 Removes the predictable patterns that mark text as machine-written: throat-clearing openers, adverbs, binary contrasts, dramatic fragments, narrator-from-a-distance voice.
 
-A modified fork of [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop), MIT, with the upstream license kept alongside the skill. Divergence from upstream, so nobody has to diff for it: a section on slop versus intentional rhetoric (anaphora, antithesis and climax are craft — the skill kills the unconscious version and keeps the deliberate one), a CV and cover-letter fingerprint list, and edits throughout the three reference files.
+A modified fork of [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop), MIT, with the upstream license kept alongside the skill. Divergence from upstream, so nobody has to diff for it: a section on slop versus intentional rhetoric (anaphora, antithesis and climax are craft — the skill kills the unconscious version and keeps the deliberate one), a CV and cover-letter fingerprint list, a Russian reference (`references/russian.md`: calques from English, padding verbs, announcements, template endings, and which English rules do not apply to Russian; its catalogue draws on [mr-SuperNew/rustxt](https://github.com/mr-SuperNew/rustxt), MIT), and edits throughout the three original reference files.
 
 ## goal-prompt
 
