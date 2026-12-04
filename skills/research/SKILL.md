@@ -90,9 +90,9 @@ search("<topic> reddit experience review")
 search("<topic> arxiv survey")          # technical topics
 ```
 
-**Deep.** Round one is broad: 5-8 parallel searches, 8-12 fetches in total, then stop and list what is missing or contradictory. Round two is targeted: 3-5 searches that close those specific gaps, cross-check the contested claims, and find a primary source for every number that matters.
+**Deep.** Round one is broad: 5-8 parallel searches, 8-12 fetches in total, then stop and list what is missing or contradictory. Round two is targeted: 3-5 searches that close those specific gaps, cross-check the contested claims, and find a primary source for every number that matters, with up to 6 more fetches.
 
-**Compare.** One or two searches per option (pricing, features, limits, community size, maintenance status), plus head-to-head articles, plus official docs for each.
+**Compare.** One or two searches per option (pricing, features, limits, community size, maintenance status), plus one or two searches for head-to-head articles, plus official docs for each: 3 fetches per option at most, 15 in total.
 
 **Quick.** One or two searches, two or three fetches, answer in chat. No file, no methodology section.
 
@@ -220,17 +220,17 @@ Where the sources disagree, report the disagreement; do not settle it.
 When the budget is spent, stop: return what is verified plus a list of what is still open.
 ```
 
-**Budget.** Split the mode's own Phase 2 totals across the subagents, after setting aside what `deep` needs for its second round; never more than 12 searches and reads together for one subagent. Delegating moves the work out of this thread, it does not buy more of it.
+**Budget.** Split the mode's own Phase 2 totals across the subagents, after setting aside what `deep` needs for its second round and what you search and read yourself; never more than 12 searches and reads together for one subagent. The figure check below is outside these totals and has its own limit. Delegating moves the work out of this thread, it does not buy more of it.
 
-**A subagent that does not come back.** The budget is the stop condition, so this should be rare. If the host lets you cancel one running subagent and it is far behind after the rest have returned, cancel it. Use only what was actually returned, list its sub-topic under "Not covered", and say so next to any conclusion that leaned on it. If the host cannot cancel, wait.
+**A subagent that does not come back.** The budget does not bound time: one hung page read can hold a subagent forever. Once every other subagent has returned and you have read their returns, stop waiting for one that is still silent: cancel it if the host can, otherwise leave it and go on. Use only what was actually returned, list its sub-topic under "Not covered", and draw no conclusion that needed it.
 
 Then synthesize their returns yourself. Do not let a subagent write the final report: it saw one slice and will present it as the whole.
 
-**Checking the figures, `deep` and `compare`.** Do this only when the recommendation would change if one figure were wrong: a price comparison, a benchmark ranking, a legal deadline. With three figures or fewer, reopen the cited sources yourself. With more, hand one fresh subagent the list of figures, each with its cited source and what it is claimed to measure, a budget of one read per source, and nothing else: no draft, no conclusion. It returns one of three states per figure:
+**Checking the figures, `deep` and `compare`.** Do this only when the recommendation would change if one figure were wrong: a price comparison, a benchmark ranking, a legal deadline. One read per cited source, 12 sources at most, the ones the recommendation leans on hardest first; a figure left unchecked is marked unverified. Reopen the sources yourself when there are three or fewer, when the run used no subagents, or when five have already run. Otherwise hand one fresh subagent the list of figures, each with its cited source and what it is claimed to measure, and nothing else: no draft, no conclusion. Each figure gets one of three states:
 
 - **supported** — the source states it, for the same plan, unit and period;
-- **contradicted** — the source was read and says otherwise or does not contain it: drop the figure and revise every conclusion that used it;
-- **unreachable** — the source would not open (403, paywall, empty page): keep the figure, mark it unverified, list it in "Unresolved".
+- **contradicted** — the passage or table the figure was taken from was read and says otherwise, or the source was read in full and the figure is not in it: drop the figure and revise every conclusion that used it;
+- **unreachable** — the source would not open (403, paywall, empty page), or what came back is cut short or lacks the part the figure sits in: keep the figure, mark it unverified, list it in "Unresolved".
 
 Skip subagents for `quick` mode and for narrow topics. Keep anything ambiguous in the main thread: a subagent works from the brief it was given, and an ambiguity it resolves on its own comes back wrong rather than unanswered. So put the open question in the brief as a question — "report which of these two readings the sources support, do not pick one" — instead of hoping it will ask.
 
