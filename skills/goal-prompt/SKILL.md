@@ -54,10 +54,11 @@ Cheap and usually sufficient: `package.json` scripts / `Makefile` / `pyproject.t
 
 **Procedural rules the repo already states do not get retyped into the condition.** Branch naming, merge flags, labels, the worktree requirement, commit style — if `CLAUDE.md` or `AGENTS.md` carries them, one line covers it: `Follow CLAUDE.md; it governs git, branches and merges.` The agent reads that file every turn. Repeating it burns the budget the actual task needs, and a paraphrase that drifts from the file is worse than the reference.
 
-Two exceptions, both because **the evaluator cannot read that file** — it sees the transcript and nothing else:
+Three exceptions. The first two exist because **the evaluator cannot read that file** — it sees the transcript and nothing else; the third because the file's number was written for a run with a person in it:
 
 - Anything destructive or outward-facing (force-push, `--admin` merge, deploy, migration, prod data, money, messages to real people) is named in the condition even when the repo already forbids it. A prohibition the evaluator cannot see cannot be enforced by it.
 - A rule that narrows the repo default for this run (`this run merges nothing`, `stay on one branch`) is spelled out, since the file says otherwise.
+- The review-round ceiling is the one repo default the condition widens: see the review budget under Compose. Only the count is replaced; an approval the file requires stays binding.
 
 **Read the permission rules too — they decide what the run can physically do.** In Claude Code, the user, project and managed settings files carry `ask` and `deny` lists:
 
@@ -145,13 +146,18 @@ Their characters come out of the repo boilerplate the condition should never hav
 ```text
 Goal: every item in <manifest: a file or a fixed list of IDs, frozen now> is done, and
 `<one command>` prints N/N done.
-Per item: at most <k> attempts and <r> review rounds; a high finding is fixed or closed in one line.
+Per item: at most <k> attempts and up to 10 review rounds (this run's count, replacing a lower
+round count in repo instructions; approvals those instructions require still hold). A round with
+no blocker/high finding ends review. A blocker/high finding is fixed or closed in one line. A round
+returning the same blocker/high findings as the previous one, with no edit made in between, is a blocker.
 An item that hits its limit is marked blocked with the reason printed; the queue moves on.
 Done when N/N done, OR BLOCKED: the command prints every item's state and each blocked reason.
 Stop after <H> hours or <T> tokens (Codex: token_budget).
 ```
 
 A blocked item ends the run through the blocker exit, never as success. Write "done or skipped" as the end state only when the user said partial completion is acceptable, and name which items may be skipped. The manifest command is the proof; per-item review is a bounded step inside the work, never the end state. Above roughly ten items, or across repos, split into several goals: one evaluator reading one transcript stops keeping track.
+
+**The review budget is 10 rounds, written as a number, in every condition that has a review gate — single-item goals included.** Ten is a policy choice by the skill's owner, made after goals composed with a three-round limit kept ending unachieved. Repo instructions may carry a lower round count written for work with a person in it, and a condition that copies that count, or names no number so the agent falls back to it, hits the limit while review is still converging: the item goes `blocked` and the goal ends with nobody there to receive the findings. So the condition states `up to 10 review rounds` and says outright that this count replaces a lower round count from repo instructions for this run; without that sentence the agent obeys the stricter file. **Only the count is replaced.** Where the repo requires a person's approval at some point (to merge, to continue past a failed review), that requirement stays binding under the Safety section, and the end state stops at a verified hand-off before it. Use a lower number only when the user names one, and then write that number instead. Ten is a ceiling, not a quota, and a clean round wins over every other rule: review ends at the first round without a blocker/high finding, whatever lower-severity findings repeat. What stops a review that is not converging is the stall rule, not a small count: the same blocker/high findings returned by two consecutive rounds with no edit to the reviewed work between them is a blocker. Progress means an edit, committed or not. Size the wall-clock and token cap for the rounds the condition allows.
 
 **Hard cap: 4000 characters in Claude Code, counted, not eyeballed.** `/goal` rejects anything longer outright (`Goal condition is limited to 4000 characters`) and the whole emission is wasted. Codex stores an over-long objective as an attachment instead. Write to the Claude cap regardless, so one condition serves both.
 
@@ -202,7 +208,7 @@ Every question below is answered yes by a draft that is ready. Reject the draft 
 7. Would a lazy-but-literal agent fail this while doing bad work? If it could pass, add the quality anchor (a reference doc, a mockup, an example output), not an adjective.
 8. Are the obvious cheats blocked: editing tests instead of code, deleting the failing case, weakening the assertion, fitting a known test manifest rather than the requirement, a cached or stale run, reaching around the check through the environment?
 9. Is there a cap in a form the transcript shows (wall-clock printed, turns), and for Codex a `token_budget`?
-10. Is the idle-spin rule present, with polling and post-edit re-runs excluded?
+10. Is the idle-spin rule present, with polling and post-edit re-runs excluded? If the work has a review gate: does the condition give the round limit as a number (10, or the lower one the user named), state that it replaces a lower repo round count while required approvals still hold, and carry the stall rule?
 11. Is every unauthorized risky action forbidden by name, and every authorized one scoped to its exact target and bound?
 12. Is the condition free of everything on an `ask` or `deny` list and everything the classifier flags (`stash`, `reflog`, `cd` into another worktree or repo), with the no-retry rule for policy blocks stated?
 13. Were the run's inputs checked to exist, with any human step either asked about or left outside the end state?
@@ -238,7 +244,8 @@ Any condition touching deploys, releases, force-push, schema or data migrations,
 | `On block` with no exit in `Done when` | the evaluator says "not met" to an honest blocker every turn | `OR BLOCKED: <reason>` printed with evidence |
 | `stop after 100 turns` as the only limit | nothing on the transcript counts turns; spend runs into millions | printed wall-clock cap; Codex `token_budget` |
 | a long list of issues joined by "and" | N jobs read as one end state; the evaluator flips on partial work or never | bounded queue with a manifest command printing N/N |
-| "a review panel returns no blocker/high" as the end state | every round finds new highs; the run never ends | review is one bounded step per item; the end state is the checks |
+| "a review panel returns no blocker/high" as the end state | every round finds new highs; the run never ends | review is one bounded step per item (up to 10 rounds, stall = blocker); the end state is the checks |
+| review capped at 2–3 rounds, copied from the repo's interactive default | review is still converging when the limit hits; items go blocked and the goal ends unachieved | `up to 10 review rounds` unless the user named fewer, stated as replacing the lower count only; the stall rule ends a non-converging review |
 | a set that grows while the run works (new issues) | the end state moves away as the agent approaches it | freeze the set to the items that exist now |
 | proof that is a Read of an image, or lines the evaluator must match by eye | the run loops on paperwork | one command that prints everything at once; visual review stays out of `Done when` |
 | an end state that needs a human click or a business choice nobody made | the run can only stop and ask, every turn | ask the choice before emitting; end at a verified hand-off before the click |
