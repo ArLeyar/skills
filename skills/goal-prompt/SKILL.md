@@ -145,13 +145,17 @@ Their characters come out of the repo boilerplate the condition should never hav
 ```text
 Goal: every item in <manifest: a file or a fixed list of IDs, frozen now> is done, and
 `<one command>` prints N/N done.
-Per item: at most <k> attempts and <r> review rounds; a high finding is fixed or closed in one line.
+Per item: at most <k> attempts and up to 10 review rounds (this run's limit, replacing any lower
+default in repo instructions); a round with no blocker/high ends review; a high finding is fixed
+or closed in one line; a round repeating the previous round's findings with no fix between is a blocker.
 An item that hits its limit is marked blocked with the reason printed; the queue moves on.
 Done when N/N done, OR BLOCKED: the command prints every item's state and each blocked reason.
 Stop after <H> hours or <T> tokens (Codex: token_budget).
 ```
 
 A blocked item ends the run through the blocker exit, never as success. Write "done or skipped" as the end state only when the user said partial completion is acceptable, and name which items may be skipped. The manifest command is the proof; per-item review is a bounded step inside the work, never the end state. Above roughly ten items, or across repos, split into several goals: one evaluator reading one transcript stops keeping track.
+
+**The review budget is 10 rounds, written as a number, in every condition that has a review gate — single-item goals included.** Repo instructions usually carry a human-in-the-loop default of two or three rounds ("then bring the findings to the owner"), and a condition that copies that default, or names no number so the agent falls back to it, hits the limit while review is still converging: the item goes `blocked` and the goal ends unachieved with nobody there to receive the findings (observed repeatedly on goals composed with a three-round limit). So the condition states `up to 10 review rounds` and says outright that this number replaces a lower default from repo instructions for this run; without that sentence the agent obeys the stricter file. Use a lower number only when the user names one. Ten is a ceiling, not a quota: review ends at the first round without blocker/high findings. What stops a review that is not converging is the stall rule, not a small count: the same findings returned twice with no fix commit between them is a blocker. Size the wall-clock and token cap for the rounds the condition allows.
 
 **Hard cap: 4000 characters in Claude Code, counted, not eyeballed.** `/goal` rejects anything longer outright (`Goal condition is limited to 4000 characters`) and the whole emission is wasted. Codex stores an over-long objective as an attachment instead. Write to the Claude cap regardless, so one condition serves both.
 
@@ -202,7 +206,7 @@ Every question below is answered yes by a draft that is ready. Reject the draft 
 7. Would a lazy-but-literal agent fail this while doing bad work? If it could pass, add the quality anchor (a reference doc, a mockup, an example output), not an adjective.
 8. Are the obvious cheats blocked: editing tests instead of code, deleting the failing case, weakening the assertion, fitting a known test manifest rather than the requirement, a cached or stale run, reaching around the check through the environment?
 9. Is there a cap in a form the transcript shows (wall-clock printed, turns), and for Codex a `token_budget`?
-10. Is the idle-spin rule present, with polling and post-edit re-runs excluded?
+10. Is the idle-spin rule present, with polling and post-edit re-runs excluded? If the work has a review gate: does the condition say `up to 10 review rounds` as a number, state that it replaces a lower repo default, and carry the stall rule?
 11. Is every unauthorized risky action forbidden by name, and every authorized one scoped to its exact target and bound?
 12. Is the condition free of everything on an `ask` or `deny` list and everything the classifier flags (`stash`, `reflog`, `cd` into another worktree or repo), with the no-retry rule for policy blocks stated?
 13. Were the run's inputs checked to exist, with any human step either asked about or left outside the end state?
@@ -238,7 +242,8 @@ Any condition touching deploys, releases, force-push, schema or data migrations,
 | `On block` with no exit in `Done when` | the evaluator says "not met" to an honest blocker every turn | `OR BLOCKED: <reason>` printed with evidence |
 | `stop after 100 turns` as the only limit | nothing on the transcript counts turns; spend runs into millions | printed wall-clock cap; Codex `token_budget` |
 | a long list of issues joined by "and" | N jobs read as one end state; the evaluator flips on partial work or never | bounded queue with a manifest command printing N/N |
-| "a review panel returns no blocker/high" as the end state | every round finds new highs; the run never ends | review is one bounded step per item; the end state is the checks |
+| "a review panel returns no blocker/high" as the end state | every round finds new highs; the run never ends | review is one bounded step per item (up to 10 rounds, stall = blocker); the end state is the checks |
+| review capped at 2–3 rounds, copied from the repo's interactive default | review is still converging when the limit hits; items go blocked and the goal ends unachieved | `up to 10 review rounds`, stated as replacing the lower default; the stall rule ends a non-converging review |
 | a set that grows while the run works (new issues) | the end state moves away as the agent approaches it | freeze the set to the items that exist now |
 | proof that is a Read of an image, or lines the evaluator must match by eye | the run loops on paperwork | one command that prints everything at once; visual review stays out of `Done when` |
 | an end state that needs a human click or a business choice nobody made | the run can only stop and ask, every turn | ask the choice before emitting; end at a verified hand-off before the click |
