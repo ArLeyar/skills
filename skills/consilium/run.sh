@@ -121,9 +121,9 @@ T=$(command -v timeout || command -v gtimeout)
 if [ -n "$T" ] && "$T" --version 2>/dev/null | grep -q GNU; then TO=("$T"); else TO=(python3 "$here/deadline.py"); fi
 
 case "$tier" in
-  ultra)  claude_m=claude-fable-5-2; claude_e=max;    codex_m=gpt-6.2-astra; codex_e=ultra;  agy_m=gemini-4-neon-xhigh;   tier_limit=2400; tier_budget=30 ;;
-  max)    claude_m=claude-fable-5-2; claude_e=high;   codex_m=gpt-6.2-astra; codex_e=max;    agy_m=gemini-4-neon-xhigh;   tier_limit=1500; tier_budget=15 ;;
-  high)   claude_m=claude-opus-5-5;  claude_e=high;   codex_m=gpt-6.2-astra; codex_e=high;   agy_m=gemini-4-neon-xhigh;   tier_limit=900;  tier_budget=5 ;;
+  ultra)  claude_m=claude-fable-5-2; claude_e=max;    codex_m=gpt-6.3-astra; codex_e=ultra;  agy_m=gemini-4-neon-xhigh;   tier_limit=2400; tier_budget=30 ;;
+  max)    claude_m=claude-fable-5-2; claude_e=high;   codex_m=gpt-6.3-astra; codex_e=max;    agy_m=gemini-4-neon-xhigh;   tier_limit=1500; tier_budget=15 ;;
+  high)   claude_m=claude-opus-5-5;  claude_e=high;   codex_m=gpt-6.3-astra; codex_e=high;   agy_m=gemini-4-neon-xhigh;   tier_limit=900;  tier_budget=5 ;;
   medium) claude_m=claude-opus-5-5;  claude_e=medium; codex_m=gpt-6.2-sol;   codex_e=high;   agy_m=gemini-4-neon-high;    tier_limit=540;  tier_budget=5 ;;
   low)    claude_m=sonnet;           claude_e=;       codex_m=gpt-6-luna;    codex_e=medium; agy_m=gemini-4-hydrogen-low; tier_limit=180;  tier_budget=5 ;;
   *) echo "unknown tier: $tier (ultra|max|high|medium|low)" >&2; exit 2 ;;
