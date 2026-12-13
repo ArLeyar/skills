@@ -8,7 +8,7 @@ Panel and how each is reached (measured 2026-09-16, web reach re-measured 2026-1
 | Seat | Model | Path | Reach |
 |------|-------|------|-------|
 | claude | Claude Opus 5.5 at high and medium, Claude Fable 5.2 at max and ultra | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default by tier) |
-| codex | GPT-6.2 Astra (`gpt-6.2-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral -c web_search="live"`, brief on stdin | native web search; shell without network or writes; user config and rules ignored, effort set per tier |
+| codex | GPT-6.3 Astra (`gpt-6.3-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral -c web_search="live"`, brief on stdin | native web search; shell without network or writes; user config and rules ignored, effort set per tier |
 | agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | web search; read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /

@@ -42,7 +42,7 @@ actually times out.
 /consilium <question or task>              # high tier, panel + synthesis in chat
 /consilium review <path|artifact>          # review mode, medium tier by default
 /consilium <task> --tier medium            # opus 5.5 effort medium / gpt-6.2-sol / gemini 4 neon high
-/consilium <task> --tier max               # fable 5.2 / gpt-6.2-astra effort max / neon xhigh, up to 25 min
+/consilium <task> --tier max               # fable 5.2 / gpt-6.3-astra effort max / neon xhigh, up to 25 min
 /consilium <task> --tier ultra             # fable 5.2 effort max / astra effort ultra, up to 40 min
 /consilium <task> --raw                    # also show each seat's answer in chat
 /consilium <task> --save <path>            # also write synthesis + raw answers to <path>
