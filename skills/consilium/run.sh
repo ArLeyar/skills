@@ -223,7 +223,8 @@ agy_seat() { # agy_seat <stdin-file> <stderr-file> <deadline> <agy flags...>
   trap 'stop=1' TERM INT HUP
   while :; do
     [ -z "$again" ] || printf '{"event":"attempt","retry":"503"}\n'   # collect.py puts retry=503 into panel.txt
-    [ -z "$stop" ] || return "$rc"   # last thing before a paid call
+    # last thing before a paid call. A bare "attempt" takes back the retry just announced: it never started
+    [ -z "$stop" ] || { printf '{"event":"attempt"}\n'; return "$rc"; }
     agy "$@" < "$in"; rc=$?
     [ "$rc" -ne 0 ] || return 0
     [ -z "$stop" ] || return "$rc"   # cut off by the deadline: what it wrote so far is a partial answer

@@ -109,7 +109,7 @@ def agy(evs):
             final, parts, results = None, [], 0
             before = num(facts, "in"), num(facts, "out")
         elif e.get("event") == "attempt":
-            again["retry"] = e.get("retry")
+            again = {"retry": e["retry"]} if e.get("retry") else {}   # bare: the retry just announced never started
         elif e.get("event") == "step_update":
             s = e.get("step_update") or {}
             if s.get("step_type") == "agent_response":

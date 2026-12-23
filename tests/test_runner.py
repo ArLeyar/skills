@@ -40,8 +40,8 @@ E
 # One word of $STUB/plan per call. The error texts are copied from real runs of 2026-12-03, -14 and -22.
 AGY = r"""#!/bin/sh
 [ "$1" = models ] && { sed 's/$/	Stub/' "$STUB/models"; exit 0; }
-prev=; for a; do [ "$prev" = --model ] && model=$a; prev=$a; done
-echo "agy $model stdin=$(wc -c | tr -d ' ')" >> "$STUB/calls"
+prev=; for a; do case $prev in --model) model=$a ;; --print-timeout) limit=$a ;; esac; prev=$a; done
+echo "agy $model stdin=$(wc -c | tr -d ' ') print-timeout=$limit" >> "$STUB/calls"
 n=$(grep -c '^agy ' "$STUB/calls")
 flat="|$(printf '%s|' "$@")"   # one | between arguments, so two words in one argument do not pass for two
 for want in '--print=' '--input-format\|stream-json' '--output-format\|stream-json' '--mode\|plan' '--print-timeout\|[0-9]+s'; do
@@ -117,6 +117,13 @@ class Box:
         p = self.sh(self.dir, tier, bash=bash, CONSILIUM_TIMEOUT=str(limit), **env)
         assert p.returncode == 0, (p.returncode, p.stderr)
 
+    def log_sleeps(self):
+        """Have run.sh write down its pauses, except the 1 s tick that times the seats; returns the file."""
+        with open(self.root / "env", "a") as f:
+            f.write('sleep() { [ "$1" = 1 ] || echo "$1" >> "$STUB/slept"; command sleep "$1"; }; export -f sleep\n')
+        (self.stub / "slept").touch()
+        return self.stub / "slept"
+
     def seat(self, name):
         return re.search(rf"^{name}=.*$", (self.dir / "panel.txt").read_text(), re.M).group(0)
 
@@ -140,6 +147,7 @@ def test_three_seats_answer():
         codex, claude = b.calls("codex")[0], b.calls("claude")[0]
         assert "-s read-only" in codex and "-m gpt-6.2-sol" in codex, codex
         assert "--tools WebSearch,WebFetch --allowedTools WebSearch,WebFetch" in claude, claude
+        assert b.calls()[0].endswith(" print-timeout=150s"), b.calls()   # 60 s past the deadline of 90 s: agy never stops first
         return "claude ok, codex ok, agy ok"
 
 
@@ -184,8 +192,10 @@ def test_check_covers_every_tier():
 
 def test_agy_503_then_success():
     with Box("503 ok") as b:
+        slept = b.log_sleeps()
         b.panel(bash=OLD_BASH)
         line, calls = b.seat("agy"), b.calls()
+        assert slept.read_text() == "10\n", slept.read_text()
         assert " ok " in line and line.endswith("in=11 out=7 retry=503"), line   # tokens of both attempts
         assert len(calls) == 2 and calls[0] == calls[1], calls   # same model, the whole brief again
         assert "stdin=0" not in calls[0], calls
@@ -196,7 +206,9 @@ def test_agy_503_then_success():
 
 def no_retry(step, state):
     with Box(f"{step} ok") as b:
+        slept = b.log_sleeps()
         b.panel()
+        assert slept.read_text() == "", slept.read_text()   # gives up at once
         line = b.seat("agy")
         assert f" {state} " in line and "retry=" not in line, line
         assert len(b.calls()) == 1, b.calls()
@@ -256,8 +268,8 @@ def agy_seat(box, limit, deadline, first=""):   # limit: when the wrapper stops 
     err.touch()
     cmd = [sys.executable, str(RUN.parent / "deadline.py"), "-k", "1", str(limit), OLD_BASH, "-c", guard + first + fn + '\nagy_seat "$@"', "agy_seat",
            str(box.dir / "brief.md"), str(err), str(deadline), *FLAGS]
-    with open(err, "w") as e:
-        return subprocess.run(cmd, env={**box.env, "PATH": f"{box.stub}:/usr/bin:/bin"}, stdout=subprocess.PIPE, stderr=e, timeout=60).returncode
+    with open(err, "w") as e, open(box.root / "agy.ndjson", "w") as o:
+        return subprocess.run(cmd, env={**box.env, "PATH": f"{box.stub}:/usr/bin:/bin"}, stdout=o, stderr=e, timeout=60).returncode
 
 
 def test_agy_that_ignores_term_is_killed():
@@ -318,6 +330,9 @@ def test_no_new_attempt_after_the_deadline_signal():
         hit = 'printf() { builtin printf "$@"; case $1 in *attempt*) touch "$STUB/hit"; kill -TERM $$ ;; esac; }\n'
         assert agy_seat(b, 30, 99, first=hit) == 3
         assert (b.stub / "hit").exists() and len(b.calls()) == 1, b.calls()
+        facts = subprocess.run([sys.executable, str(RUN.parent / "collect.py"), "agy", str(b.root / "agy.ndjson"), str(b.root / "agy.md")],
+                               capture_output=True, text=True).stdout
+        assert "in=10 out=5" in facts and "retry=" not in facts, facts   # the retry that never started is not reported
         return "TERM in the pause or right before the call: one call"
 
 

@@ -44,6 +44,9 @@ def test_collect():
     web = [call("1", "WebSearch"), call("1", "WebSearch"), call("2", "WebFetch"), call("3", "Read"), r]
     assert " web=2 " in run("claude", web)[2]   # by call id, so an event sent twice counts once
 
+    for name, n in (("WebSearch", 1), ("WebFetch", 1), ("Read", 0)):
+        assert f" web={n} " in run("claude", [call("1", name), r])[2], name
+
     assert run("claude", web[:-1] + [a])[2] == "web=2"   # cut off before the result event
     empty = [cut[0], {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "\n"}}}]
     assert run("claude", [init, by("claude-opus-5-6")] + empty) == (3, "x\n", "")   # the older model wrote nothing yet
@@ -69,6 +72,7 @@ def test_collect():
     end, again = {"event": "failed"}, {"event": "attempt", "retry": "503"}
     assert run("agy", [d, bad, end, again, ok]) == (0, "whole\n", "in=11 out=22 retry=503")
     assert run("agy", [d, bad, end, again, d]) == (3, "par\n", "in=10 out=20 retry=503")
+    assert run("agy", [d, bad, end, again, {"event": "attempt"}]) == (1, None, "in=10 out=20")   # stopped before the retry
     assert run("agy", [d, bad]) == (1, None, "in=10 out=20")
     cut_off = {"event": "result", "result": {"status": "ERROR", "error": "interrupted", "response": ""}}
     assert run("agy", [d, cut_off])[:2] == (3, "par\n")   # what agy reports when the deadline stops it at work
