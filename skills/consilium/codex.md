@@ -37,8 +37,8 @@ it comes for every outcome. With 0 or 1 every seat has finished or hit its deadl
 stands above that line.
 
 `CONSILIUM_TIMEOUT` defaults by tier (180 s for low, 540 for medium, 900 for high, 1500 for max, 2400
-for ultra) and is capped at 3600. Read mode (`CONSILIUM_READ=<dir>`, see SKILL.md) never goes
-below 1200 s: seats read a tree before answering. Poll accordingly — a `max` or `ultra` run is
+for ultra) and is capped at 3600. Read mode (`CONSILIUM_READ=<dir>`, see SKILL.md) raises a
+lower default to 1200 s, not a value you set: seats read a tree before answering. Poll accordingly — a `max` or `ultra` run is
 tens of minutes, not nine.
 
 ## Network

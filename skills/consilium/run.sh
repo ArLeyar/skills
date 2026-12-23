@@ -148,7 +148,7 @@ case "$codex_e" in low|medium|high|xhigh|max|ultra) ;; *) echo "CONSILIUM_CODEX_
 agy_m=${CONSILIUM_AGY_MODEL:-$agy_m}
 
 # The deadline follows the tier: a seat thinking at xhigh or searching the web needs more than one that answers from
-# memory (2026-11-23: two of three seats died at 540 s on a search-heavy brief). Read mode never goes below 1200.
+# memory (2026-11-23: two of three seats died at 540 s on a search-heavy brief). Read mode raises a lower default to 1200.
 limit_default=$tier_limit; limit_max=3600
 [ -n "$read_dir" ] && [ "$limit_default" -lt 1200 ] && limit_default=1200
 limit=${CONSILIUM_TIMEOUT:-$limit_default}
@@ -263,10 +263,10 @@ run codex codex.log brief.md codex exec --skip-git-repo-check --ephemeral --igno
 # agy: the NDJSON message built above on stdin; --print='' MUST stay attached (as two words --print eats the next
 # flag as its prompt); output is the NDJSON stream, read by collect.py after the run. --print-timeout sits ABOVE the deadline
 # so the deadline wrapper is the only authority. The wrapper needs a command, not a function,
-# hence bash -c "$(declare -f …)". --disable-slash-commands is deliberately absent: it switches --mode plan off.
+# hence bash -c "$(declare -f …)", without BASH_ENV: a relative one would load a file from the tree under review. --disable-slash-commands is deliberately absent: it switches --mode plan off.
 if [ -n "$agy_state" ]; then echo "$agy_state" > status.d/agy
 else
-  run agy agy.log "$wdroot/agy.ndjson" "$BASH" -c "$(declare -f agy_seat); agy_seat \"\$@\"" agy_seat \
+  run agy agy.log "$wdroot/agy.ndjson" env -u BASH_ENV "$BASH" -c "$(declare -f agy_seat); agy_seat \"\$@\"" agy_seat \
     "$wdroot/agy.ndjson" "$dir/agy.err" "$limit" --print='' --input-format stream-json --output-format stream-json \
     --mode plan --model "$agy_m" --print-timeout "$((limit + 60))s"
 fi

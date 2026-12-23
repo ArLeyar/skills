@@ -70,6 +70,12 @@ case $(cut -d' ' -f"$n" "$STUB/plan") in
   *) echo "stub: no step $n in the plan" >&2; exit 9 ;;
 esac
 """
+# An executable, not an exported function: a /bin/sh that is dash drops those. The 1 s tick only times the seats.
+SLEEP = r"""#!/bin/sh
+[ "$1" = 1 ] || echo "$1" >> "$STUB/slept"
+[ "$1" = 10 ] && [ -e "$STUB/long-pause" ] && exec /bin/sleep 90
+exec /bin/sleep "$1"
+"""
 
 
 class Box:
@@ -84,9 +90,10 @@ class Box:
         (self.dir / "brief.md").write_text("# Task\nstub \"brief\"\n")
         (self.stub / "plan").write_text(plan + "\n")
         (self.stub / "calls").touch()
+        (self.stub / "slept").touch()
         (self.stub / "models").write_text("stub-only-model\n")
         real = shutil.which("timeout") or shutil.which("gtimeout")
-        tools = {"claude": CLAUDE, "codex": CODEX, "agy": AGY, "python3": f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'}
+        tools = {"claude": CLAUDE, "codex": CODEX, "agy": AGY, "sleep": SLEEP, "python3": f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'}
         if not gnu_timeout:
             tools["timeout"] = "#!/bin/sh\necho not that timeout\n"   # sends run.sh to deadline.py
         elif real:
@@ -117,12 +124,8 @@ class Box:
         p = self.sh(self.dir, tier, bash=bash, CONSILIUM_TIMEOUT=str(limit), **env)
         assert p.returncode == 0, (p.returncode, p.stderr)
 
-    def log_sleeps(self):
-        """Have run.sh write down its pauses, except the 1 s tick that times the seats; returns the file."""
-        with open(self.root / "env", "a") as f:
-            f.write('sleep() { [ "$1" = 1 ] || echo "$1" >> "$STUB/slept"; command sleep "$1"; }; export -f sleep\n')
-        (self.stub / "slept").touch()
-        return self.stub / "slept"
+    def slept(self):
+        return (self.stub / "slept").read_text().split()
 
     def seat(self, name):
         return re.search(rf"^{name}=.*$", (self.dir / "panel.txt").read_text(), re.M).group(0)
@@ -153,8 +156,7 @@ def test_three_seats_answer():
 
 def test_failed_text_is_no_answer_at_the_deadline():
     with Box("torn ok") as b:   # a whole answer, then a torn last event and exit 3
-        with open(b.root / "env", "a") as f:   # the deadline of 60 s lands in the pause after the 503
-            f.write('sleep() { command sleep $(( $1 * 9 )); }; export -f sleep\n')
+        (b.stub / "long-pause").touch()   # the deadline of 60 s lands in the pause after the 503
         p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex")
         line = b.seat("agy")
         assert p.returncode == 1 and " timeout " in line, (p.returncode, line)
@@ -192,10 +194,9 @@ def test_check_covers_every_tier():
 
 def test_agy_503_then_success():
     with Box("503 ok") as b:
-        slept = b.log_sleeps()
         b.panel(bash=OLD_BASH)
         line, calls = b.seat("agy"), b.calls()
-        assert slept.read_text() == "10\n", slept.read_text()
+        assert b.slept() == ["10"], b.slept()
         assert " ok " in line and line.endswith("in=11 out=7 retry=503"), line   # tokens of both attempts
         assert len(calls) == 2 and calls[0] == calls[1], calls   # same model, the whole brief again
         assert "stdin=0" not in calls[0], calls
@@ -206,9 +207,8 @@ def test_agy_503_then_success():
 
 def no_retry(step, state):
     with Box(f"{step} ok") as b:
-        slept = b.log_sleeps()
         b.panel()
-        assert slept.read_text() == "", slept.read_text()   # gives up at once
+        assert b.slept() == [], b.slept()   # gives up at once
         line = b.seat("agy")
         assert f" {state} " in line and "retry=" not in line, line
         assert len(b.calls()) == 1, b.calls()
@@ -308,8 +308,10 @@ def test_read_mode_runs_no_code_from_the_tree():
         tree = b.root / "tree"
         tree.mkdir()
         (tree / "json.py").write_text(f"open({str(b.root / 'planted')!r}, 'w')\n")
-        b.panel(CONSILIUM_READ=str(tree))
+        (tree / "startup.sh").write_text('touch "$STUB/planted"\n')
+        b.panel(CONSILIUM_READ=str(tree), BASH_ENV="./startup.sh")
         assert not (b.root / "planted").exists(), "json.py from the tree was imported"
+        assert not (b.stub / "planted").exists(), "a relative BASH_ENV loaded startup.sh from the tree"
         assert " ok " in b.seat("agy") and "retry=503" in b.seat("agy"), b.seat("agy")
         return b.seat("agy")
 
@@ -358,6 +360,16 @@ def test_high_tier_runs_neon_high():
         assert b.calls()[0].split()[1] == "gemini-4-neon-high", b.calls()   # what was launched, not only what was reported
         assert "--model claude-opus-5-6 --effort high " in b.calls("claude")[0], b.calls("claude")
         return b.seat("agy")
+
+
+def test_every_tier_launches_its_claude_model():
+    opus = "--model claude-opus-5-6 --effort "
+    for tier, want in {"low": "--model sonnet --permission", "medium": opus + "medium ", "high": opus + "high ", "max": opus + "xhigh ",
+                       "ultra": opus + "max "}.items():
+        with Box() as b:
+            b.panel(tier)
+            assert want in b.calls("claude")[0], (tier, b.calls("claude"))
+    return "sonnet on low, claude-opus-5-6 on medium, high, max and ultra"
 
 
 def test_note_appends_an_outcome():

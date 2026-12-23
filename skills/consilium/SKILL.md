@@ -165,8 +165,8 @@ an empty value. Seats are `claude`, `codex`, `agy`; any other seat or tier name 
 
 `run_in_background: true`, always — the seats take minutes. Do not poll; the completion
 notification is the signal. The per-seat deadline (`CONSILIUM_TIMEOUT`, default by tier from 180 to
-2400 s, refused above 3600; in read mode never below 1200 s; enforced by GNU `timeout` or, where it is
-absent, by `deadline.py`) is the guarantee that the runner returns and `status.tsv` is complete; it
+2400 s, in read mode 1200 or more, refused above 3600; one you set yourself is taken as it is; enforced
+by GNU `timeout` or, where it is absent, `deadline.py`) is the guarantee that the runner returns and `status.tsv` is complete; it
 does not depend on any tool cap. Never reproduce the seat commands inline: the script carries the
 flag quirks that already bit.
 
