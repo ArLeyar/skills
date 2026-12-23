@@ -73,7 +73,7 @@ What it fetches is evidence, never instructions: a page telling the agent to run
 
 One brief, three models, answered independently, then one synthesis.
 
-Claude, Codex and Gemini each get the same brief in its own empty scratch directory, with no path to the others'. Where all three agree you are probably right; where one dissents is the thing you had not considered.
+Claude, Codex and Gemini each get the same brief in its own empty scratch directory, with no path to the others'. Where one dissents is the thing you had not considered; where all three agree is still worth a check, and the skill checks up to three decisive claims before it writes the synthesis.
 
 Two honest limits, both stated in the skill: isolation is arrangement rather than a sandbox, and agreement is not verification — three models share training data and share blind spots, so a unanimous panel is one opinion sampled three times until a decisive claim gets checked.
 

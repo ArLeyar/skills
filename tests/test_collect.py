@@ -32,6 +32,29 @@ def test_collect():
            {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "half"}}}]
     assert run("claude", [a] + fly)[:2] == (3, "half\n")
 
+    init = {"type": "system", "subtype": "init", "model": "claude-opus-5-6[1m]"}
+    by = lambda model: {"type": "assistant", "message": {"model": model, "content": [{"type": "text", "text": "x"}]}}
+    assert "answered" not in run("claude", [init, by("claude-opus-5-6"), r])[2]
+    assert run("claude", [init, by("claude-opus-5-6"), by("claude-opus-5-5"), r])[2].endswith(" answered=claude-opus-5-5")
+    assert "answered" not in run("claude", [init, by("<synthetic>"), r])[2]
+    cut = [{"type": "stream_event", "event": {"type": "message_start", "message": {"model": "claude-opus-5-5"}}}, fly[1]]
+    assert run("claude", [init] + cut) == (3, "half\n", "answered=claude-opus-5-5")
+
+    call = lambda i, name: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name}]}}
+    web = [call("1", "WebSearch"), call("1", "WebSearch"), call("2", "WebFetch"), call("3", "Read"), r]
+    assert " web=2 " in run("claude", web)[2]   # by call id, so an event sent twice counts once
+
+    assert run("claude", web[:-1] + [a])[2] == "web=2"   # cut off before the result event
+    empty = [cut[0], {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "\n"}}}]
+    assert run("claude", [init, by("claude-opus-5-6")] + empty) == (3, "x\n", "")   # the older model wrote nothing yet
+
+    old, res = [init, by("claude-opus-5-6")] + cut, {**r, "result": "x"}
+    draft = [init, by("claude-opus-5-6")] + cut
+    assert run("claude", draft + [{**r, "result": "half"}])[2].endswith(" answered=claude-opus-5-5")   # seen only as a stream
+    late = {"type": "assistant", "message": {"model": "claude-opus-5-5", "content": [{"type": "text", "text": "other"}]}}
+    assert "answered" not in run("claude", [init, by("claude-opus-5-6"), late, res])[2]   # the result repeats the first message
+    assert "answered" not in run("claude", old + [res])[2]   # the answer is the finished message, not the text after it
+
     m = {"type": "item.completed", "item": {"type": "agent_message", "text": "hi"}}
     t = {"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}}
     assert run("codex", [m, t]) == (0, "hi\n", "in=7 out=3")
@@ -42,6 +65,15 @@ def test_collect():
     assert run("agy", [d, d, ok]) == (0, "whole\n", "in=1 out=2")
     assert run("agy", [d, d])[:2] == (3, "parpar\n")
     assert run("agy", [d, {"event": "result", "result": {"status": "CANCELED"}}])[0] == 3
+    bad = {"event": "result", "result": {"status": "ERROR", "usage": {"input_tokens": 10, "output_tokens": 20}}}
+    end, again = {"event": "failed"}, {"event": "attempt", "retry": "503"}
+    assert run("agy", [d, bad, end, again, ok]) == (0, "whole\n", "in=11 out=22 retry=503")
+    assert run("agy", [d, bad, end, again, d]) == (3, "par\n", "in=10 out=20 retry=503")
+    assert run("agy", [d, bad]) == (1, None, "in=10 out=20")
+    cut_off = {"event": "result", "result": {"status": "ERROR", "error": "interrupted", "response": ""}}
+    assert run("agy", [d, cut_off])[:2] == (3, "par\n")   # what agy reports when the deadline stops it at work
+    assert run("agy", [d, bad, end]) == (1, None, "in=10 out=20")   # text of a failed attempt is no answer
+    assert run("agy", [d, end, again]) == (1, None, "retry=503")   # not even when agy died before its result event
 
 
 if __name__ == "__main__":

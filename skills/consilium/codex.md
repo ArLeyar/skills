@@ -15,7 +15,9 @@ identical, because the panel is a plain shell script that does not know which ho
 | `run_in_background: true`, do not poll, wait for the notification | Codex has no completion notification. Detach and poll: see below |
 | `Artifact` publish (`--artifact`) | Not available. Degrade to `--save <path>` and say in the report that the artifact was written as a file instead |
 | `Skill` tool (`artifact-design`) | Not applicable; only reachable from the `--artifact` path, which is gone |
-| `WebSearch` / `WebFetch` to settle a decisive claim | Codex web search where the session has it; otherwise leave the claim marked `[unverified]` rather than voting on it |
+| `WebSearch` / `WebFetch` to settle a decisive claim (step 4) | Codex web search where the session has it; otherwise write the claim into `checks.md` as `not checkable`, with that reason, rather than voting on it |
+| memory, as a source of known facts (step 1) | whatever memory the session has, plus `AGENTS.md` and the project files; with none, say so in the lines shown after the launch |
+| `run.sh --note` after the user's next message (step 6) | the same command by the absolute path of `run.sh`; it writes to `~/.local/state/consilium/`, so a read-only or workspace-only sandbox has to allow that |
 
 ## Fan-out and waiting
 
@@ -23,14 +25,16 @@ The seats take minutes and a shell call that blocks that long is at the mercy of
 command timeout. Detach the runner and poll its output file:
 
 ```bash
-nohup bash ~/.codex/skills/consilium/run.sh "/absolute/run/dir" medium > "/absolute/run/dir/run.out" 2>&1 &
+nohup bash -c 'bash ~/.codex/skills/consilium/run.sh "$1" "$2"; echo "runner exit $?"' _ "/absolute/run/dir" medium > "/absolute/run/dir/run.out" 2>&1 &
 ```
 
-Then poll, spaced — `sleep 60; cat "/absolute/run/dir/status.tsv" 2>/dev/null || echo running`
-— until `status.tsv` exists. It is written once, after every seat has finished or hit its
-deadline, so its presence is the finish line. `run.out` carries the runner's own refusals
-(exit 2), and those appear within a second: check it on the first poll, before sleeping
-through a run that never started.
+Show the facts and assumptions of step 2 right after the launch, before any waiting.
+
+Then poll `run.out`: once after a few seconds, since a refused run ends at once, then spaced —
+`sleep 60; tail -n 6 "/absolute/run/dir/run.out"`. The line `runner exit <n>` is the finish line, and
+it comes for every outcome. With 0 or 1 every seat has finished or hit its deadline and
+`status.tsv` is complete; with 2 the runner refused, there will be no `status.tsv`, and the reason
+stands above that line.
 
 `CONSILIUM_TIMEOUT` defaults by tier (180 s for low, 540 for medium, 900 for high, 1500 for max, 2400
 for ultra) and is capped at 3600. Read mode (`CONSILIUM_READ=<dir>`, see SKILL.md) never goes

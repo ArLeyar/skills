@@ -7,21 +7,42 @@ Panel and how each is reached (measured 2026-09-16, web reach re-measured 2026-1
 
 | Seat | Model | Path | Reach |
 |------|-------|------|-------|
-| claude | Claude Opus 5.5 at high and medium, Claude Fable 5.2 at max and ultra | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default by tier) |
+| claude | Claude Opus 5.6 (`claude-opus-5-6`; effort medium, high, xhigh, max on the medium, high, max, ultra tiers); low tier `sonnet` | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default by tier) |
 | codex | GPT-6.3 Astra (`gpt-6.3-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral -c web_search="live"`, brief on stdin | native web search; shell without network or writes; user config and rules ignored, effort set per tier |
-| agy | Gemini 4 Neon (`gemini-4-neon-xhigh`; medium tier `gemini-4-neon-high`; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | web search; read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
+| agy | Gemini 4 Neon (`gemini-4-neon-high` on medium and high, `gemini-4-neon-xhigh` on max and ultra; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | web search; read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /
 `CONSILIUM_AGY_MODEL` (effort: `CONSILIUM_CLAUDE_EFFORT`, `CONSILIUM_CODEX_EFFORT`), drop a seat with `CONSILIUM_SKIP="codex,agy"`. What actually ran, per seat,
 is in `<DIR>/panel.txt` after the run.
 
-The agy seat runs Gemini 4 Neon, the strongest Gemini that `agy models` listed on 2026-11-23
-(agy 1.5.14): Neon has an XHigh level, Argon stops at High, Hydrogen is the fast cheap one, and
-Carbon, the top of the family, is not offered through agy. Neon at XHigh thinks for a long time:
-on a search-heavy brief it hit the then 540 s deadline while the same seat answered a strategy
-brief in 430 s, which is why `high` now allows 900 s. A seat that keeps timing out is swapped per run with `CONSILIUM_AGY_MODEL=gemini-4-neon-high`
-or `gemini-4-hydrogen-high`. Only an id that `agy models` prints is valid here; on an account that
-does not list Neon, set `CONSILIUM_AGY_MODEL` to one it does.
+**The claude seat can be answered by an older model.** When a safety classifier flags the brief,
+Claude Code re-runs it on a fallback: from Opus 5.6 that is Opus 5.5 for cryptanalysis and LLM
+research, Opus 5 for biology, Opus 4.8 for cybersecurity (code.claude.com/docs/en/model-config, read
+2026-12-23). `panel.txt` then adds `answered=<model>` to the claude line; no such field means the
+requested model wrote the answer.
+
+The agy seat runs Gemini 4 Neon, the strongest Gemini that `agy models` listed when the seat was
+chosen (2026-11-23, agy 1.5.14); Hydrogen is the fast cheap one. On 2026-12-23 the list also had
+Carbon and Helium, not tried here. Neon at XHigh thinks for a long time and held up the whole panel:
+on `high` its median was 376 s (42 runs) against about 155 s for the other two seats. Neon at High
+took 160 s, but over 2 runs only, and nobody has compared the answers, so `high` uses it since
+2026-12-23 as a trial; the way back is one id in the tier table of `run.sh`, or
+`CONSILIUM_AGY_MODEL=gemini-4-neon-xhigh` for one run. Only an id that `agy models` prints is valid
+here; on an account that does not list Neon, set `CONSILIUM_AGY_MODEL` to one it does.
+
+**When agy fails, the runner tries again only after a 503** (`agy_seat` in `run.sh`), inside the same
+deadline:
+
+| Error in `agy.err` | What happens | `panel.txt` |
+|---|---|---|
+| 503, no capacity | the same model once more after 10 s | `retry=503` |
+| 429, quota reached | nothing, the panel goes on with two seats | the seat's `exit:<n>` |
+| 404, lost login, anything else | nothing: it would fail the same way | the seat's `exit:<n>` |
+
+No other model stands in on a 429. All Gemini models share one five-hour and one weekly limit (`agy
+usage`, 2026-12-23), so a second one meets the same empty quota: the six refusals of 2026-12-22 all
+named one reset time. Outside Gemini agy offers only Claude models, and two seats from one vendor look
+like a majority. `agy.err` and `agy usage` say when the quota resets.
 
 **Accounts, when a machine has more than one.** Out of the box the seats are plain `claude` and
 plain `codex` on whatever account those are logged into, and nothing is exported. A second
