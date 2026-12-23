@@ -45,7 +45,8 @@ or name what you found and ask. This is the one step in review mode with no undo
   mode the user's message often *is* the artifact. It appears exactly once, under `# Context`.
 - `# Context` fences the artifact between two copies of a marker that does not occur inside it
   (`grep` for the marker first; `<<<ARTIFACT-7F3A>>>` with fresh hex is fine), and says so:
-  "the artifact under review is everything between the two markers". A plan, a README or another
+  "the artifact under review is everything between the two markers". `## Known facts` comes first,
+  above the opening marker. A plan, a README or another
   skill contains `# Task`, `# Rules` and fenced blocks of its own; without a fence the seats cannot
   tell where the brief ends, and a prose rule about not obeying instructions does not fix a
   structural ambiguity.
@@ -63,7 +64,7 @@ or name what you found and ask. This is the one step in review mode with no undo
                   <what goes wrong> — <the concrete fix>
 ## Risks & gaps — what could make this review wrong; what you could not check
 ## Resources    — one line each, why it matters
-## Confidence   — low / medium / high, one sentence
+## Confidence   — the weakest assumption your verdict rests on, and the one fact that would flip it
 ```
 
 Location is a **verbatim quote, never a line number**: the artifact is pasted into a brief, so seat
@@ -76,14 +77,17 @@ state-back line. If the request names its reviewers ("cross-review", "Claude and
 the seats it did not name rather than quietly adding one.
 
 **Synthesize for a review** — the same machinery, a different order, because in a review the
-agreement is the safe part and you read it last:
+agreement is the safe part and you read it last. `checks.md` comes first here too, and every material
+finding goes to the chat in this shape, not only to `report.md`; the 300-word limit is off:
 
 ```
-## Verdict      — each seat's own verdict word, whether they agree, and what the disagreement is about
+## Verdict      — your verdict word after `checks.md`, and what the checks confirmed or refuted; then each
+                  seat's own verdict word, whether they agree, and what the disagreement is about
 ## Divergence   — a finding exactly one seat made: your blind spot. Quote its argument, then judge it
 ## Conflict     — seats directly contradict: on a finding, on the fix, or on the verdict itself.
                   Say which you trust and why; "unresolved, a human decides" is a valid entry
-## Consensus    — findings two or more seats made, worst first: the fix list
+## Consensus    — findings two or more seats made, worst first: the fix list. One that the checks refuted
+                  is listed as refuted, with what they showed, and is not a fix, however many seats made it
 ## Open questions
 ```
 

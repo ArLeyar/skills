@@ -21,7 +21,7 @@ The seats nominate, they do not prove. Brief as in the main flow, with this retu
                   | name | domain | source URL | which hard condition is confirmed by that URL | which is NOT confirmed |
                   The domain is the bare site (example.com), no scheme and no path.
                   A candidate with no source URL you opened yourself is left out, not marked "unverified".
-## Confidence   — low / medium / high, one sentence
+## Confidence   — the weakest assumption behind this table, and the one fact that would flip it
 ```
 
 Put the hard conditions in `# Task` as a numbered list, so the last two columns can cite them by
@@ -50,7 +50,7 @@ A seat can verify instead, as a second run in a FRESH run dir with `CONSILIUM_SK
 ## Position     — one line: how many rows pass every hard condition
 ## Verification — the table: | name | domain | condition 1 | condition 2 | … | URL read | date on the page |
                   each condition cell is yes / no / unknown
-## Confidence   — low / medium / high, one sentence
+## Confidence   — the weakest assumption behind this table, and the one fact that would flip it
 ```
 
 If the verifier fails or returns half a table, say so and deliver the merged list marked

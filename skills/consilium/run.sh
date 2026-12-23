@@ -4,12 +4,15 @@
 #   reads  <dir>/brief.md
 #        run.sh --tiers    print the tier table (the case statement below is the only copy of it)
 #        run.sh --check    check every tier's agy model id against what `agy models` lists on this account
+#        run.sh --note <dir> <missing-fact|unclear|check-this|accepted|other> [text]
+#                          append how the user took the synthesis of that run to outcomes.tsv, next to runs.tsv
 #   writes <dir>/{claude,codex,agy}.md  answers, extracted from the event streams by collect.py
 #          <dir>/<seat>.err  stderr;  <dir>/<seat>.log  the seat's raw JSON event stream
 #          <dir>/status.tsv  seat<TAB>state   state = ok | no-position | timeout-partial | timeout | exit:<n> | no-result | skipped | missing:<cmd> | brief-too-large
 #          <dir>/panel.txt   tier, deadline, and per seat the model, final state, seconds, tokens, cost (written after the run)
 #   exit   0 = at least one usable answer (ok, or timeout-partial carrying both headings), 1 = seats ran and none is usable, 2 = refused before any paid call
-#          <dir>/panel.txt also carries seconds per seat; one line per run is appended to
+#          <dir>/panel.txt also carries seconds per seat, and on the agy line retry=503 when agy was started
+#          again because the first attempt found no capacity (see agy_seat below); one line per run is appended to
 #          ${XDG_STATE_HOME:-~/.local/state}/consilium/runs.tsv
 # env:    CONSILIUM_SKIP="codex,agy" (or space-separated)   CONSILIUM_TIMEOUT=<seconds per seat, 60..3600>
 #         CONSILIUM_CLAUDE_BUDGET=<USD>   CONSILIUM_{CLAUDE,CODEX,AGY}_MODEL override one seat of any tier
@@ -55,6 +58,7 @@ if [ -f "$cfg" ]; then
   if [ "${#preset[@]}" -gt 0 ]; then for kv in "${preset[@]}"; do export "$kv"; done; fi   # quoted: a path may hold spaces
 fi
 
+logdir=${XDG_STATE_HOME:-$HOME/.local/state}/consilium   # runs.tsv, outcomes.tsv
 case "${1:-}" in
   --tiers) sed -n '/^case "\$tier" in/,/^esac/p' "${BASH_SOURCE[0]}" | grep -E '^  [a-z]+\) ' | sed 's/ ;;$//'; exit 0 ;;
   --check) have=$(agy models 2>/dev/null) || { echo "agy models failed" >&2; exit 2; }
@@ -64,6 +68,13 @@ case "${1:-}" in
       if cut -f1 <<<"$have" | grep -qxF -- "$id"; then echo "agy $id listed"; else echo "agy $id NOT LISTED on this account"; bad=1; fi
     done
     [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]; exit $? ;;
+  --note) [ $# -ge 3 ] || { echo "usage: run.sh --note <dir> <missing-fact|unclear|check-this|accepted|other> [text]" >&2; exit 2; }
+    dir=$(cd -- "$2" 2>/dev/null && pwd -P) && [ -f "$dir/panel.txt" ] || { echo "not a run dir (no panel.txt): $2" >&2; exit 2; }
+    kind=$3; shift 3
+    case "$kind" in missing-fact|unclear|check-this|accepted|other) ;; *) echo "unknown outcome: $kind (missing-fact|unclear|check-this|accepted|other)" >&2; exit 2 ;; esac
+    mkdir -p "$logdir" && printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$kind" "$dir" "$(printf %s "$*" | tr '\t\r\n' '   ')" >> "$logdir/outcomes.tsv" \
+      || { echo "could not write $logdir/outcomes.tsv" >&2; exit 1; }
+    exit 0 ;;
 esac
 [ $# -ge 1 ] || { echo "usage: run.sh <dir> [ultra|max|high|medium|low]" >&2; exit 2; }
 dir=$(cd -- "$1" 2>/dev/null && pwd -P) || { echo "no such dir: $1" >&2; exit 2; }
@@ -121,10 +132,10 @@ T=$(command -v timeout || command -v gtimeout)
 if [ -n "$T" ] && "$T" --version 2>/dev/null | grep -q GNU; then TO=("$T"); else TO=(python3 "$here/deadline.py"); fi
 
 case "$tier" in
-  ultra)  claude_m=claude-fable-5-2; claude_e=max;    codex_m=gpt-6.3-astra; codex_e=ultra;  agy_m=gemini-4-neon-xhigh;   tier_limit=2400; tier_budget=30 ;;
-  max)    claude_m=claude-fable-5-2; claude_e=high;   codex_m=gpt-6.3-astra; codex_e=max;    agy_m=gemini-4-neon-xhigh;   tier_limit=1500; tier_budget=15 ;;
-  high)   claude_m=claude-opus-5-5;  claude_e=high;   codex_m=gpt-6.3-astra; codex_e=high;   agy_m=gemini-4-neon-xhigh;   tier_limit=900;  tier_budget=5 ;;
-  medium) claude_m=claude-opus-5-5;  claude_e=medium; codex_m=gpt-6.2-sol;   codex_e=high;   agy_m=gemini-4-neon-high;    tier_limit=540;  tier_budget=5 ;;
+  ultra)  claude_m=claude-opus-5-6;  claude_e=max;    codex_m=gpt-6.3-astra; codex_e=ultra;  agy_m=gemini-4-neon-xhigh;   tier_limit=2400; tier_budget=30 ;;
+  max)    claude_m=claude-opus-5-6;  claude_e=xhigh;  codex_m=gpt-6.3-astra; codex_e=max;    agy_m=gemini-4-neon-xhigh;   tier_limit=1500; tier_budget=15 ;;
+  high)   claude_m=claude-opus-5-6;  claude_e=high;   codex_m=gpt-6.3-astra; codex_e=high;   agy_m=gemini-4-neon-high;    tier_limit=900;  tier_budget=5 ;;
+  medium) claude_m=claude-opus-5-6;  claude_e=medium; codex_m=gpt-6.2-sol;   codex_e=high;   agy_m=gemini-4-neon-high;    tier_limit=540;  tier_budget=5 ;;
   low)    claude_m=sonnet;           claude_e=;       codex_m=gpt-6-luna;    codex_e=medium; agy_m=gemini-4-hydrogen-low; tier_limit=180;  tier_budget=5 ;;
   *) echo "unknown tier: $tier (ultra|max|high|medium|low)" >&2; exit 2 ;;
 esac
@@ -137,7 +148,7 @@ case "$codex_e" in low|medium|high|xhigh|max|ultra) ;; *) echo "CONSILIUM_CODEX_
 agy_m=${CONSILIUM_AGY_MODEL:-$agy_m}
 
 # The deadline follows the tier: a seat thinking at xhigh or searching the web needs more than one that answers from
-# memory (2026-11-23: two of three seats died at 540 s on a search-heavy brief). Read mode never goes below 1200.
+# memory (2026-11-23: two of three seats died at 540 s on a search-heavy brief). Read mode raises a lower default to 1200.
 limit_default=$tier_limit; limit_max=3600
 [ -n "$read_dir" ] && [ "$limit_default" -lt 1200 ] && limit_default=1200
 limit=${CONSILIUM_TIMEOUT:-$limit_default}
@@ -155,7 +166,7 @@ done
 for s in claude codex agy; do case "$skip" in *",$s,"*) ;; *) active=$((active + 1)) ;; esac; done
 [ "$active" -gt 0 ] || { echo "all seats skipped; nothing to run" >&2; exit 2; }
 
-wdroot=$(mktemp -d "${TMPDIR:-/tmp}/consilium-wd.XXXXXX") || { echo "mktemp failed" >&2; exit 2; }
+wdroot=$(mktemp -d "${TMPDIR:-/tmp}/consilium-wd.XXXXXX") && wdroot=$(cd -- "$wdroot" && pwd -P) || { echo "mktemp failed" >&2; exit 2; }   # absolute: the seats cd away
 # agy's stdin message is built HERE, before any seat starts: a failure must stay an exit 2 with nothing spent.
 # One NDJSON line, built by python because the brief carries quotes and backslashes. Above 165 KB agy has been
 # measured to deliver part of the prompt and report SUCCESS, so that seat is refused instead.
@@ -189,7 +200,7 @@ seat_account() { # log this seat in as the chosen profile; agy has none. Runs in
 run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
   local seat=$1 out=$2 in=$3; shift 3
   case "$skip" in *",$seat,"*) echo skipped > "status.d/$seat"; return ;; esac
-  command -v "$1" >/dev/null || { echo "missing:$1" > "status.d/$seat"; return; }
+  command -v "$seat" >/dev/null || { echo "missing:$seat" > "status.d/$seat"; return; }   # every seat is named after its CLI
   mkdir "$wdroot/$seat" || { echo "exit:mkdir" > "status.d/$seat"; return; }
   # exec makes the job's pid the timeout's pid, so cleanup's kill reaches the seat through timeout's forwarding
   ( cd "${read_dir:-$wdroot/$seat}" && seat_account "$seat" && exec "${TO[@]}" -k 30 "$limit" "$@" ) > "$dir/$out" 2> "$dir/$seat.err" < "$in" &
@@ -199,6 +210,40 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
   # not kill -0: a finished seat is a zombie until the loop reaches it, and kill -0 still succeeds on a zombie.
   ( p=${pids[${#pids[@]}-1]}; while :; do case $(ps -o stat= -p "$p" 2>/dev/null) in ''|Z*) break ;; esac; sleep 1; done; echo $(( $(date +%s) - t0 )) > "$dir/status.d/$seat.secs" ) &
   watchers+=("$!")
+}
+
+# agy fails one way that is worth a second try: 503, no capacity, which clears by itself. An empty quota (429) does not,
+# and every Gemini model draws on the same limit (`agy usage`, 2026-12-23), so no other model is tried either. A 404 or a
+# lost login would fail the same way again. SECONDS counts from the start of this shell, which runs inside the seat's
+# deadline wrapper, so the second attempt gets no fresh clock.
+agy_seat() { # agy_seat <stdin-file> <stderr-file> <deadline> <agy flags...>
+  local in=$1 err=$2 deadline=$3 again="" stop="" rc=143 code; shift 3
+  # a handler, not an ignore: agy still gets TERM with its default action, and this shell stays until agy is gone.
+  # If it left first, the wrapper would see its child exit and never send the KILL to an agy that ignored TERM.
+  trap 'stop=1' TERM INT HUP
+  while :; do
+    [ -z "$again" ] || printf '{"event":"attempt","retry":"503"}\n'   # collect.py puts retry=503 into panel.txt
+    # last thing before a paid call. A bare "attempt" takes back the retry just announced: it never started
+    [ -z "$stop" ] || { printf '{"event":"attempt"}\n'; return "$rc"; }
+    agy "$@" < "$in"; rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    [ -z "$stop" ] || return "$rc"   # cut off by the deadline: what it wrote so far is a partial answer
+    printf '\n{"event":"failed"}\n'   # agy failed by itself: collect.py drops what it wrote. The newline ends a torn last event
+    [ -z "$again" ] || return "$rc"
+    # -I: in read mode this runs inside the tree under review, and a json.py planted there must not be imported
+    code=$(python3 -I -c '
+import json, sys
+code = ""
+for line in sys.stdin.buffer:
+    if line.startswith(b"AGY_ERROR:"):
+        try: code = json.loads(line[10:]).get("error_code", "")
+        except (ValueError, AttributeError): pass
+print(code)' < "$err")
+    [ "$code" = 503 ] || return "$rc"
+    [ $((SECONDS + 10)) -lt "$deadline" ] || return "$rc"   # no time left after the pause: report the failure, not a timeout
+    again=1; sleep 10
+    [ -z "$stop" ] || return "$rc"   # stopped in the pause: no marker for an attempt that never started
+  done
 }
 
 # claude: prompt on stdin; no hooks, no user settings, no MCP, no skills, no transcript, capped spend; no file tools
@@ -217,10 +262,12 @@ run codex codex.log brief.md codex exec --skip-git-repo-check --ephemeral --igno
   -C "${read_dir:-$wdroot/codex}" -s read-only --color never -m "$codex_m" -c "model_reasoning_effort=\"$codex_e\"" -c 'web_search="live"' --json -
 # agy: the NDJSON message built above on stdin; --print='' MUST stay attached (as two words --print eats the next
 # flag as its prompt); output is the NDJSON stream, read by collect.py after the run. --print-timeout sits ABOVE the deadline
-# so the deadline wrapper is the only authority. --disable-slash-commands is deliberately absent: it switches --mode plan off.
+# so the deadline wrapper is the only authority. The wrapper needs a command, not a function,
+# hence bash -c "$(declare -f …)", without BASH_ENV: a relative one would load a file from the tree under review. --disable-slash-commands is deliberately absent: it switches --mode plan off.
 if [ -n "$agy_state" ]; then echo "$agy_state" > status.d/agy
 else
-  run agy agy.log "$wdroot/agy.ndjson" agy --print='' --input-format stream-json --output-format stream-json \
+  run agy agy.log "$wdroot/agy.ndjson" env -u BASH_ENV "$BASH" -c "$(declare -f agy_seat); agy_seat \"\$@\"" agy_seat \
+    "$wdroot/agy.ndjson" "$dir/agy.err" "$limit" --print='' --input-format stream-json --output-format stream-json \
     --mode plan --model "$agy_m" --print-timeout "$((limit + 60))s"
 fi
 
@@ -242,16 +289,16 @@ done
 pids=()
 [ ${#watchers[@]} -gt 0 ] && wait "${watchers[@]}" 2>/dev/null; watchers=()
 
-for s in claude codex agy; do printf '%s\t%s\n' "$s" "$(cat "status.d/$s")"; done > status.tsv.tmp && mv status.tsv.tmp status.tsv   # never seen half-written
 for s in claude codex agy; do
   case "$s" in claude) m=$claude_m${claude_e:+/effort=$claude_e} ;; codex) m=$codex_m/effort=$codex_e ;; agy) m=$agy_m ;; esac
   secs=$(cat "status.d/$s.secs" 2>/dev/null)
   meta=$(cat "status.d/$s.meta" 2>/dev/null)
   printf '%s=%s %s%s%s\n' "$s" "$m" "$(cat "status.d/$s")" "${secs:+ ${secs}s}" "${meta:+ $meta}"
 done >> panel.txt
+# after panel.txt and never half-written: a caller that polls takes status.tsv for the finish line
+for s in claude codex agy; do printf '%s\t%s\n' "$s" "$(cat "status.d/$s")"; done > status.tsv.tmp && mv status.tsv.tmp status.tsv
 cat panel.txt
 # One line per run, kept outside the temp dir: the only way to see later which seat times out and how long tiers take.
-logdir=${XDG_STATE_HOME:-$HOME/.local/state}/consilium
 mkdir -p "$logdir" 2>/dev/null && printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tier" "$(wc -c < brief.md | tr -d ' ')" \
   "$(tail -n +2 panel.txt | tr '\n' ' ')" "$dir" >> "$logdir/runs.tsv" 2>/dev/null
 # usable = an ok seat, or a seat cut off at the deadline whose text already carries both headings
