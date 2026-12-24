@@ -12,9 +12,11 @@ had rejected, summaries in place of the text, and no outcomes. That file is dead
 ```bash
 python3 -I "<skill dir>/references/history.py"          # counts per host
 python3 -I "<skill dir>/references/history.py" --rows   # plus one metadata line per run, never the text
+python3 -I "<skill dir>/references/history.py" --reasons   # the evaluator's last "not met" reason per troubled run
 ```
 
-It prints counts only. Exit 2 means `/goal` invocations were found but no verdict record matched any
+It prints counts only, except with `--reasons`: that is transcript text, so it stays on this machine
+and is paraphrased without names, hosts or quotes anywhere it is published. Exit 2 means `/goal` invocations were found but no verdict record matched any
 of them: the transcript format moved. Fix the shapes in `history.py` and run it again; never report
 "zero runs" off a parser that matched nothing. The record shapes it reads are documented at the
 top of `history.py`, which is the one copy of them.
@@ -23,20 +25,23 @@ top of `history.py`, which is the one copy of them.
 
 What the host records, per https://code.claude.com/docs/en/goal:
 
-- The evaluator is the configured small fast model. It sees the condition and the conversation,
-  calls no tools, and returns one of three verdicts: not yet met, met, or impossible.
-- **Met** → the goal clears and an *achieved* entry is recorded in the transcript; `/goal` alone
-  then shows the condition with its duration, turn count and token spend.
+- **Met** → the goal clears. The entry is *achieved*, or, when only a limit or way out in the
+  condition was met, "Goal ended by its own stop rule" with `unfinished: true`. The two are different
+  outcomes: the second one may have left the work undone.
 - **Impossible** → the goal clears and a *failed* entry is recorded with the reason.
 - `/goal clear` (aliases `stop`, `off`, `reset`, `none`, `cancel`) and `/clear` remove the goal.
-  The docs do not say whether a manual clear is written to the transcript; in practice a
-  `Goal cleared` local-command record appears.
-- A goal can pause ("Goal paused …", after three automatic retries) or stop after several turns
-  without tool use; in both cases the goal stays set.
+  In practice a clear leaves a `Goal cleared` local-command record.
+- A goal can pause and stay set: after three automatic retries of a transient error, at a usage
+  limit, or when the evaluator answered "not met" several times in a row with no tool call between
+  (eight by default, `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). The last kind means the run was waiting for
+  a person or arguing with its condition; `history.py` counts it separately.
+- An error the user has to fix (authentication, credits, a context overflow, a missing model) clears
+  the goal. Setting a new goal replaces the active one.
+- While a subagent or background command runs, evaluation is skipped for that turn.
 - `--resume` / `--continue` restore an active goal but reset the turn count, timer and token
-  baseline, so one run can span several segments.
-- The host enforces no turn, time or token cap. A clause such as "stop after 20 turns" is judged by
-  the evaluator like any other text.
+  baseline, so one run can span several segments and the recorded turns, time and tokens cover the last one only.
+- The host enforces no time or token cap. A turn clause is judged by the evaluator against a turn
+  count the host passes to it (seen in the evaluator prompt of 2.1.357; the docs do not mention it).
 
 On disk the achieved and failed entries are `goal_status` attachments carrying `durationMs`,
 `iterations` and `tokens`: turns, wall time and spend *are* recoverable for runs that ended.
@@ -52,8 +57,8 @@ text scan counts every quoted copy of a marker as a run.
 Goals live in SQLite (`~/.codex/goals_1.sqlite`, table `thread_goals`), one row per thread. Open it
 read-only. `status` is one of `active`, `paused`, `blocked`, `usage_limited`, `budget_limited`,
 `complete`; the first two are current state, not outcomes, and are excluded from any analysis of
-how runs end. An objective reading `pasted text file: <path>` is a pointer to a file under
-`~/.codex/attachments/`; its length and content are that file's, and `history.py` resolves it.
+how runs end. An objective reading `pasted text file: <path>` is a long paste that Codex turned into a file under
+`~/.codex/attachments/` (a typed objective is limited to 4000 characters); its length and content are that file's, and `history.py` resolves it.
 
 `thread_id` is the primary key, so a thread that ran several goals keeps only the last row: the
 table under-counts runs and a later goal overwrites the earlier one. Identify a Codex run by

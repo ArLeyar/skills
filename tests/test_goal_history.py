@@ -24,21 +24,37 @@ def sysrec(content):
 
 
 def status(met, failed=False):
-    a = {"type": "goal_status", "met": met, "condition": "x", "reason": "r",
+    a = {"type": "goal_status", "met": met, "reason": "r",
          "durationMs": 60000, "iterations": 3, "tokens": 1000}
     if failed:
         a["failed"] = True
     return {"type": "attachment", "attachment": a}
 
 
-def run(records, db=None):
+def not_met(reason, **extra):
+    return {"type": "attachment", "attachment": {"type": "goal_status", "met": False, "reason": reason, **extra}}
+
+
+def notice(content):
+    return {"type": "system", "subtype": "informational", "content": content}
+
+
+def start(goal, uuid="u"):
+    return [user(INV.format("/goal " + goal), uuid),
+            user(f"<local-command-stdout>Goal set: /goal {goal}</local-command-stdout>")]
+
+
+PAUSED = "Goal paused · goal checks kept finding it unmet this turn · send a message to continue"
+
+
+def run(records, db=None, flags=()):
     with tempfile.TemporaryDirectory() as d:
         proj = os.path.join(d, "proj")
         os.makedirs(proj)
         with open(os.path.join(proj, "s.jsonl"), "w") as fh:
             for r in records:
                 fh.write(json.dumps(r) + "\n")
-        cmd = [sys.executable, "-I", SCRIPT, "--claude-root", d, "--codex-db", db or os.path.join(d, "none.sqlite")]
+        cmd = [sys.executable, "-I", SCRIPT, "--claude-root", d, "--codex-db", db or os.path.join(d, "none.sqlite"), *flags]
         p = subprocess.run(cmd, capture_output=True, text=True)
         return p.returncode, p.stdout, p.stderr
 
@@ -53,7 +69,7 @@ def check(cond, msg):
 rc, out, _ = run([
     user(INV.format("/goal Goal: tests pass")),
     user("<local-command-stdout>Goal set: /goal Goal: tests pass</local-command-stdout>"),
-    {"type": "attachment", "attachment": {"type": "goal_status", "met": False, "condition": "x", "reason": "not yet"}},
+    {"type": "attachment", "attachment": {"type": "goal_status", "met": False, "reason": "not yet"}},
     status(True),
 ])
 check(rc == 0, f"current envelope exit {rc}")
@@ -108,14 +124,132 @@ rc, out, _ = run([
 ])
 check(rc == 0 and "invocations=1 accepted=1" in out, f"odd records crashed or miscounted: rc={rc} {out}")
 
+# a run ended by its own cap or blocker exit is not an achievement
+own = status(True)
+own["attachment"]["unfinished"] = True
+rc, out, _ = run([*start("Goal: capped"), own])
+check("achieved=0 own-limit=1" in out, f"unfinished run counted as achieved: {out}")
+done = status(True)
+done["attachment"]["unfinished"] = False
+rc, out, _ = run([*start("Goal: finished"), done])
+check("achieved=1 own-limit=0" in out, f"unfinished=false read as own-limit: {out}")
+
+# the block cap pauses a run without ending it; sentinel records are not verdicts; other pauses do not count
+rc, out, _ = run([*start("Goal: spin"), not_met("", sentinel=True), not_met("no proof"), not_met("no proof"),
+                  notice(PAUSED), notice("Goal paused · usage limit reached · send a message after it resets"),
+                  status(True)])
+check("achieved=1" in out, f"pause ended the run: {out}")
+check("paused by the block cap=1 of which achieved=1; not-met verdicts=2, in paused runs=2" in out, f"pause counts: {out}")
+
+# a new accepted goal replaces the open one; a rejected one leaves it running
+rc, out, _ = run([*start("Goal: one", "u1"), *start("Goal: two", "u2"), status(True)])
+check("achieved=1" in out and "replaced=1 open=0" in out, f"replaced run: {out}")
+rc, out, _ = run([
+    *start("Goal: one", "u1"),
+    sysrec(INV.format("/goal " + "x" * 4100)),
+    sysrec("<local-command-stdout>Goal condition is limited to 4000 characters (got 4106)</local-command-stdout>"),
+    status(True),
+])
+check("rejected=1" in out and "achieved=1" in out and "replaced=0 open=0" in out, f"rejected goal ended the active one: {out}")
+
+# an unrecoverable error clears the goal
+rc, out, _ = run([*start("Goal: auth"),
+                  notice('Goal cleared after an unrecoverable error (authentication failed): "/goal Goal: auth"')])
+check("error=1" in out and "open=0" in out, f"unrecoverable error: {out}")
+
+# the host writes a start record just before the invocation: one run, not two
+def started(goal):
+    return not_met("", sentinel=True) | {"attachment": {"type": "goal_status", "met": False, "sentinel": True,
+                                                        "condition": "/goal " + goal}}
+
+
+rc, out, _ = run([started("Goal: one"), *start("Goal: one"), not_met("no"), started("Goal: one"), status(True)])
+check("invocations=1 accepted=1" in out and "achieved=1" in out and "replaced=0" in out, f"start record doubled the run: {out}")
+
+# a goal typed while a turn was running leaves only that start record
+rc, out, _ = run([started("Goal: queued"), not_met("no proof"), status(True)])
+check("invocations=1 accepted=1" in out and "achieved=1" in out, f"queued goal lost: {out}")
+rc, out, _ = run([started("Goal: one"), *start("Goal: one"), started("Goal: queued"), status(False, failed=True)])
+check("accepted=2" in out and "replaced=1" in out and "failed=1" in out, f"queued goal's verdict went to the old one: {out}")
+
+# the active goal finishes while a new, later rejected, invocation is pending
+rc, out, _ = run([
+    *start("Goal: one", "u1"),
+    sysrec(INV.format("/goal " + "x" * 4100)),
+    status(True),
+    sysrec("<local-command-stdout>Goal condition is limited to 4000 characters (got 4106)</local-command-stdout>"),
+])
+check("accepted=1 rejected=1" in out and "achieved=1" in out and "open=0" in out, f"verdict landed on the pending goal: {out}")
+
+# a goal typed during a turn does not drop another one that is still pending
+rc, out, _ = run([user(INV.format("/goal Goal: slow")), started("Goal: queued"),
+                  user("<local-command-stdout>Goal set: /goal Goal: slow</local-command-stdout>"), status(True)])
+check("accepted=2" in out and "no-verdict=0" in out, f"pending goal dropped: {out}")
+
+# a late verdict that names the replaced goal does not end the new one
+late = status(True)
+late["attachment"]["condition"] = "/goal Goal: one"
+mine = status(False, failed=True)
+mine["attachment"]["condition"] = "/goal Goal: two"
+rc, out, _ = run([*start("Goal: one"), *start("Goal: two"), late, mine])
+check("achieved=0" in out and "failed=1" in out and "replaced=1" in out, f"late verdict closed the wrong goal: {out}")
+
+# /goal clear typed during a turn leaves only a closing marker; an error notice after one names the cause
+closed = {"type": "attachment", "attachment": {"type": "goal_status", "met": True, "sentinel": True,
+                                               "condition": "/goal Goal: one"}}
+rc, out, _ = run([started("Goal: one"), *start("Goal: one"), closed, *start("Goal: two"), status(True)])
+check("cleared=1 replaced=0 open=0" in out and "achieved=1" in out, f"closing marker: {out}")
+rc, out, _ = run([*start("Goal: one"), closed, notice("Goal cleared after an unrecoverable error (disk full)")],
+                 flags=("--reasons",))
+check("error=1 cleared=0" in out and "disk full" in out, f"error after a closing marker: {out}")
+
+rc, out, _ = run([*start("Goal: one"), closed, status(True) | {"attachment": {**own["attachment"], "condition": "/goal Goal: one"}}])
+check("own-limit=1" in out and "cleared=0" in out, f"verdict after a closing marker: {out}")
+
+# malformed metrics and timestamps are left out of the medians, not fatal
+odd = status(True)
+odd["attachment"].update(durationMs="60000", iterations=10 ** 400, tokens=float("nan"))
+undated = user(INV.format("/goal Goal: odd"))
+undated["timestamp"] = None
+rc, out, err = run([undated, user("<local-command-stdout>Goal set: /goal Goal: odd</local-command-stdout>"), odd,
+                    *start("Goal: next"), status(False, failed=True)], flags=("--rows", "--reasons"))
+check(rc == 0 and "achieved=1" in out and "minutes=1 " in out, f"malformed fields: rc={rc} {out} {err}")
+
+# reasons are transcript text: printed only when asked for, and only for runs that went wrong
+bad = [*start("Goal: spin"), not_met("the merge line was never printed"), notice(PAUSED)]
+rc, out, _ = run(bad)
+check("never printed" not in out, f"reason text leaked into the default output: {out}")
+rc, out, _ = run(bad, flags=("--reasons",))
+check("the merge line was never printed" in out, f"--reasons printed no reason: {out}")
+rc, out, _ = run([*start("Goal: fine"), not_met("one more turn"), status(True)], flags=("--reasons",))
+check("one more turn" not in out, f"--reasons listed a run that simply finished: {out}")
+rc, out, _ = run([*start("Goal: both"), not_met("proof missing"), status(False, failed=True)], flags=("--reasons",))
+check("last not met: proof missing" in out and "ended: r" in out, f"terminal reason hid the last not-met one: {out}")
+
 # fractional durations survive the median
 rc, out, _ = run([
     user(INV.format("/goal Goal: quick")),
     user("<local-command-stdout>Goal set: /goal Goal: quick</local-command-stdout>"),
-    {"type": "attachment", "attachment": {"type": "goal_status", "met": True, "condition": "x", "reason": "r",
+    {"type": "attachment", "attachment": {"type": "goal_status", "met": True, "reason": "r",
                                            "durationMs": 30000, "iterations": 1, "tokens": 10}},
 ])
 check("minutes=0.5" in out, f"sub-minute duration lost: {out}")
+
+# a large history is read by worker processes; files without an invocation and empty files are skipped
+with tempfile.TemporaryDirectory() as d:
+    proj = os.path.join(d, "proj")
+    os.makedirs(proj)
+    for i in range(60):
+        with open(os.path.join(proj, f"s{i}.jsonl"), "w") as fh:
+            if i % 3 == 0:
+                for r in [*start(f"Goal: {i}"), status(True)]:
+                    fh.write(json.dumps(r) + "\n")
+            elif i % 3 == 1:
+                fh.write(json.dumps(user("no goal here")) + "\n")
+    p = subprocess.run([sys.executable, "-I", SCRIPT, "--claude-root", d, "--codex-db", os.path.join(d, "none")],
+                       capture_output=True, text=True)
+    check(p.returncode == 0 and "invocations=20 accepted=20" in p.stdout and "achieved=20" in p.stdout,
+          f"parallel read: rc={p.returncode} {p.stdout} {p.stderr}")
 
 # failure path: invocations with no verdict record of any known shape -> nonzero exit, message
 rc, out, err = run([
