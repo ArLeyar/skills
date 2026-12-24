@@ -122,33 +122,36 @@ A modified fork of [hardikpandya/stop-slop](https://github.com/hardikpandya/stop
 
 Writes a paste-ready condition for the native `/goal` command, and learns from how past goals actually went.
 
-`/goal` runs your agent unattended until a condition is met. The condition is the whole game: it is judged by a small model that reads **only the transcript** — it runs no commands and opens no files. Most goals fail because the condition asks for something that never gets printed, measures the wrong thing, or requires a command that trips a permission prompt nobody is there to answer.
+`/goal` runs your agent unattended until a condition is met. The condition is the whole game: in Claude Code it is judged by a small model that reads **only the transcript** — it runs no commands and opens no files. Most goals fail because the condition asks for something that never gets printed, measures the wrong thing, or requires a command that trips a permission prompt nobody is there to answer.
 
-**Compose** (default) — reads the repo (test/lint/build commands, `CLAUDE.md`, permission `ask`/`deny` lists) and the current conversation, asks at most three questions for what genuinely cannot be derived, and emits one condition under the 4000-character cap:
+**Compose** (default) — reads the repo (test/lint/build commands, `CLAUDE.md`, permission `ask`/`deny` lists) and the current conversation, asks at most three questions for what genuinely cannot be derived, and emits one condition under the 4000-character cap. In outline (the full template is in [`SKILL.md`](skills/goal-prompt/SKILL.md)):
 
 ```text
-<measurable end state>, proven by <command whose output lands in the transcript>
-and by <a check of a different kind>, both re-run after the last edit and printed.
-<what must hold when something fails>, printed by <the check that covers it>.
-Do not <hard limits>. A third identical command is a blocker: stop and report.
-Stop after <N> turns if not met.
+<Task name>: this goal ends as soon as EITHER ending below is shown in the transcript.
+DONE: <one measurable end state>, with one final proof printed after the last edit:
+the revision, two checks of different kinds, and a check of the failure path.
+STOPPED, a valid end with the work unfinished: (a) `BLOCKED: <cause>` with its evidence, for a
+closed list of causes, or (b) <N> turns or <H> hours have passed.
+User changes: what the user types in the chat after the start overrides this text, except policy
+denials, approvals required elsewhere and steps the rules leave to a person.
+Limits: <what must not change, risky actions by name>.
 ```
 
-Three of those lines are not style. Each answers a measured failure of long unattended runs: agents treat a green check from earlier in the session as proof of work done since, a single check is a single thing to game over an hour, and a condition naming only the happy path gets code with no error handling and calls it finished.
+That shape comes from 103 real goals. 35 of them were paused by the host because the evaluator kept answering "not met" to an agent that had nothing left to do: it was waiting for a person, it had printed an honest `BLOCKED`, or the user had changed the scope in chat and the condition did not know. Replayed against a reconstruction of the evaluator, the previous template got every scope change and every honest turn cap answered "not met"; this one gets nearly all of them right, and still refuses a stale proof, a lazy `BLOCKED` and a scope change the agent made up.
 
-It does not run the goal, and it cannot: `/goal` is a built-in local command that installs a Stop hook, not a skill and not a tool, so nothing the model can call sets it. You paste it yourself.
+It does not run the goal on either host: you decide when a run starts, and you paste it yourself.
 
 **`review`** — after a run ends, records the one thing no machine logs: whether the work was any good. One question, one line appended to `~/.claude/goal-quality.jsonl`.
 
-**`analyze`** — mines the hosts' own goal history (Codex's `~/.codex/goals_1.sqlite`, Claude Code's session transcripts) joined with those quality notes, and proposes concrete edits to the skill itself when a failure pattern hits three times.
+**`analyze`** — mines the hosts' own goal history (Codex's `~/.codex/goals_1.sqlite`, Claude Code's session transcripts, including the evaluator's own reasons for "not met") joined with those quality notes, and proposes concrete edits to the skill itself when a failure pattern hits three times.
 
 ### Why the conditions look the way they do
 
-In Claude Code, `/goal` is a session-scoped prompt-based Stop hook. After each turn the condition plus the conversation go to a fast model that answers yes/no with a reason; "no" starts another turn and the reason becomes guidance.
+In Claude Code, `/goal` is a session-scoped prompt-based Stop hook. After each turn the condition plus the conversation go to a fast model that answers met, met only by the condition's own way out, not yet, or impossible, with a reason; "not yet" starts another turn and the reason becomes guidance.
 
 - A condition is checkable only if the main model **prints the proof** during the run. "`src/api.ts` is under 200 lines" is unverifiable; "`wc -l src/api.ts` prints a number under 200" is.
 - The agent optimizes exactly what the condition measures. Anything unmeasured degrades freely — so the condition blocks the obvious cheats (editing the tests, deleting the failing case, weakening the assertion).
-- A command on an `ask` or `deny` list freezes the run mid-flight. Force-push in particular is never necessary: merge main into the branch instead of rebasing onto it.
+- A command on an `ask` list freezes the run on a prompt nobody answers; one on a `deny` list is refused every time. Force-push is out unless you authorized it: a branch behind main is updated by merging main into it.
 - Auto mode blocks more than those lists: a classifier flags `git stash`, `git reflog` and `cd` outside the session's tree, blocks accumulate per agent until every command is gated, and retrying a blocked command extends the streak. So the condition builds on commands that pass clean and says outright that a blocked command is never retried or paraphrased.
 - Anything destructive or outward-facing gets named in the condition even when the repo already forbids it, because the evaluator cannot read the repo.
 

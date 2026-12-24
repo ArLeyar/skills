@@ -1,6 +1,6 @@
 ---
 name: goal-prompt
-description: Turn the task at hand into a well-formed condition for the native /goal command in Claude Code or Codex, and learn from how past goals actually went. Defaults to the work just discussed in this conversation when invoked with no arguments; `review` records the one thing no machine logs — whether the work was any good; `analyze` mines the hosts' own goal history for what keeps going wrong. Use when the user says "/goal-prompt", "make this a goal", "turn this into a goal", "write me a goal prompt", "run this until it's done", "поставь цель", "сделай из этого goal", "напиши промпт для цели", or wants Claude to keep working autonomously until something is finished. Asks only for what the repo and the conversation cannot answer, then emits a paste-ready condition. Does NOT run the goal itself.
+description: Turn the task at hand into a well-formed condition for the native /goal command in Claude Code or Codex, and learn from how past goals actually went. Defaults to the work just discussed in this conversation when invoked with no arguments; `review` records the one thing no machine logs — whether the work was any good; `analyze` mines the hosts' own goal history for what keeps going wrong. Use when the user says "/goal-prompt", "make this a goal", "turn this into a goal", "write me a goal prompt", "run this until it's done", "поставь цель", "сделай из этого goal", "напиши промпт для цели", or asks to draft a /goal condition. Asks only for what the repo and the conversation cannot answer, then emits a paste-ready condition. Does NOT run the goal itself.
 license: MIT
 ---
 
@@ -8,249 +8,227 @@ license: MIT
 
 Produce one paste-ready `/goal` condition, plus at most two lines of caveat. Nothing else.
 
-Work with no finish line — watching CI, babysitting a PR, reacting to new commits — is not a goal at all. There is no end state for an evaluator to confirm, so it belongs in `loop-prompt`, which covers `/loop` and event monitors. Hand it over and stop.
+Work with no finish line (watching CI, babysitting a PR, reacting to new commits) is not a goal: nothing can confirm it ended. It belongs in `/loop` or a monitor, which the `loop-prompt` skill sets up where it is installed. Say so and stop.
 
-A bare invocation, or one whose argument describes work, means compose. The words `review` and `analyze` as the entire argument select those modes instead and skip the whole compose procedure: read `references/review.md` or `references/analyze.md` (next to this file) and follow it. Both read the run history described in `references/history.md`.
+A bare invocation, or one whose argument describes work, means compose. The words `review` and `analyze` as the entire argument select those modes and skip everything below: read `references/review.md` or `references/analyze.md` (next to this file) and follow it.
 
-## Why conditions fail (the one mechanic that governs everything)
+## How a goal is judged
 
-`/goal` is a session-scoped prompt-based Stop hook. After every turn Claude Code sends the condition plus the conversation to the configured small fast model (Haiku by default). It returns one of three verdicts with a short reason: not yet met (another turn starts, and the reason becomes guidance), met (the goal clears as achieved), or impossible (the goal clears as failed, with the reason).
+In Claude Code `/goal` is a prompt-based Stop hook. After every turn the condition and the conversation go to a small fast model (Haiku by default), which answers: not yet met (another turn starts, its reason is the guidance), met, met only by the condition's own limit or way out (recorded as unfinished), or impossible.
 
-**The evaluator runs no commands and reads no files. It sees the transcript only.**
+**The evaluator runs no commands and reads no files. It sees the transcript only.** So:
 
-Everything below follows from that:
-
-- A condition is checkable only if the main model *prints the proof* during the run. "`src/api.ts` is under 200 lines" is unverifiable unless something printed the line count. Rewrite as "`wc -l src/api.ts` prints a number under 200".
-- The evaluator's "no" reason steers the next turn. A condition whose failure mode is diagnostic ("which tests fail") outperforms one that just says no.
+- A condition is checkable only if the main agent *prints the proof*. "`src/api.ts` is under 200 lines" is not; "`wc -l src/api.ts` prints a number under 200" is.
 - The agent optimizes exactly what the condition measures. Anything unmeasured degrades freely.
-- The host enforces no turn, time or token cap. A cap exists only as text the evaluator judges, so it has to be something the transcript can show.
+- **It holds the written text against everything said later.** A user who drops an item in chat does not change the goal unless the condition says a user can.
+- **It accepts a way out only when the condition presents it as an ending.** An exit tucked in as a sub-item of `Done when` reads as a note, and an honest stop is answered "not met".
+- **Eight "not met" answers in a row with no tool call between them pause the goal until a person writes.** An agent waiting for an approval ends there. In the history behind this version (103 runs) 35 were paused this way, and 3 of those got done.
+- The host gives the evaluator the number of turns since the goal was set or resumed, so a turn cap works. It counts no hours and no tokens: a time cap needs `date` printed.
+- While a subagent or background command runs, evaluation is skipped and the result arrives as a new turn. Polling adds nothing.
 
-**Codex has its own `/goal` built differently**: a durable background objective that runs until Codex judges itself done, not a small model re-reading the transcript each turn. An over-long objective becomes an attachment, a goal can carry a `token_budget` the host enforces, and a run can end `blocked`, `usage_limited` or `budget_limited` rather than merely met-or-not.
-
-Write one condition that satisfies both: Claude's constraints are the stricter set. A Claude tool named here is an example of the capability, not a requirement.
+Codex judges its own objective against current state instead. It marks a goal `blocked` only after the same blocker has held for three consecutive goal turns, and its objective has the same 4000-character limit. `/goal` takes no budget argument there; a token budget comes from `goals.max_goal_token_budget` in `config.toml`. One condition serves both hosts, with the Codex line of step 3 added there. A Claude tool named here is an example of the capability, not a requirement.
 
 ## Where the goal comes from
 
-The skill is usually invoked bare, right after the work was already discussed. Resolve the target in this order and stop at the first hit:
+Resolve the target in this order and stop at the first hit:
 
-1. **Arguments passed to the skill.** `/goal-prompt migrate the payments module` → that is the goal.
-2. **The task established earlier in this conversation** — the plan just approved, the spec just written, the failing tests just diagnosed, the issue just read, the todo list just built. This is the default case. Read back through the conversation and take the most recent piece of work that was agreed on but not finished.
-3. **Work already in flight** — a plan-mode plan, an active todo list, a branch with uncommitted changes plus a stated intent.
+1. **Arguments passed to the skill.**
+2. **The task established in this conversation**: the plan just approved, the failing tests just diagnosed, the issue just read. The default case: take the most recent work agreed on and not finished.
+3. **Work already in flight**: a plan-mode plan, an active todo list, uncommitted changes plus a stated intent.
 4. **Nothing found** → ask what the goal is. One question, not an interview.
 
-When the conversation holds more than one candidate and they are not the same job, ask which one, using whatever the host offers for a structured question (`AskUserQuestion` in Claude Code). Do not merge them: one goal per session, and a condition covering two jobs flips to "met" on partial work. A list of like items (N issues, N files) is one job only in the bounded-queue form of step 3.
+Several candidates that are not the same job → ask which one. Do not merge them: a condition covering two jobs flips to "met" on partial work. A list of like items is one job only in the queue form of step 3.
 
-The prior conversation is also the cheapest source of constraints: failing test names, files not to touch, decisions taken, the reproducing command all belong in the condition. Never re-ask for something already said in this session.
-
-Restating the target back to the user is not a step. The emitted condition shows what was understood; if it is wrong, the user says so.
+The conversation is also the cheapest source of constraints: failing test names, files not to touch, decisions taken. Never re-ask for something already said, and do not restate the target back: the emitted condition shows what was understood.
 
 ## Procedure
 
-### 1. Gather from the repo before asking the user
+### 1. Gather before asking
 
-Cheap and usually sufficient: `package.json` scripts / `Makefile` / `pyproject.toml` / `justfile` for the real test, lint and build commands; `CLAUDE.md` / `AGENTS.md` for house rules; `git status` for the working tree. Never ask for something a single Read or Bash call answers.
+`package.json` scripts / `Makefile` / `pyproject.toml` / `justfile` for the real commands, `CLAUDE.md` / `AGENTS.md` for house rules, `git status` for the tree. Never ask for something a single read answers.
 
-**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service, a manual step by a person) are checked now. A dependency that is missing or needs a human becomes a question to the user, or the end state stops at a verified hand-off before that step. A goal launched against a missing input burns its budget discovering it.
+**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take is never the agent's to finish. If the user agrees, the end state is the verified hand-off before it, and that is `DONE`. Otherwise the requested end state stays: the run does everything else and ends there as `STOPPED`, and the caveat in step 5 says so.
 
-**Procedural rules the repo already states do not get retyped into the condition.** Branch naming, merge flags, labels, the worktree requirement, commit style — if `CLAUDE.md` or `AGENTS.md` carries them, one line covers it: `Follow CLAUDE.md; it governs git, branches and merges.` The agent reads that file every turn. Repeating it burns the budget the actual task needs, and a paraphrase that drifts from the file is worse than the reference.
+**Dry-run the proof.** Run every check that is safe and read-only now, on the machine the goal will use. This catches the conditions no work can satisfy:
 
-Three exceptions. The first two exist because **the evaluator cannot read that file** — it sees the transcript and nothing else; the third because the file's number was written for a run with a person in it:
+- a threshold nobody measured: take it from that output or from the user, else write "measure first, print the baseline, then <relative target>";
+- a "before" value demanded after the final commit: capture it before the edits, to a file the final proof prints;
+- an exact string, UI element or log line that a reviewer or the platform may change: check the behaviour instead.
 
-- Anything destructive or outward-facing (force-push, `--admin` merge, deploy, migration, prod data, money, messages to real people) is named in the condition even when the repo already forbids it. A prohibition the evaluator cannot see cannot be enforced by it.
-- A rule that narrows the repo default for this run (`this run merges nothing`, `stay on one branch`) is spelled out, since the file says otherwise.
-- The review-round ceiling is the one repo default the condition widens: see the review budget under Compose. Only the count is replaced; an approval the file requires stays binding.
+**Repo rules are referenced, not retyped**: `Follow CLAUDE.md; it governs git, branches and merges.` The agent reads that file; a paraphrase drifts from it. Three things are spelled out all the same: every destructive or outward-facing action (the evaluator cannot see a prohibition that is only in a file), a rule that narrows the repo default for this run, and the review-round count (step 3).
 
-**Read the permission rules too — they decide what the run can physically do.** In Claude Code, the user, project and managed settings files carry `ask` and `deny` lists:
+**Read the permission rules: they decide what the run can physically do.** Run this in the directory the goal will start in: Claude Code takes the shared project file from there, and the local one from the root of the main checkout, for a worktree too.
 
 ```bash
 python3 -I -c "
-import json,sys
-for p in sys.argv[1:]:
+import glob,json,os,subprocess
+cwd=os.getcwd()
+r=subprocess.run(['git','rev-parse','--path-format=absolute','--git-common-dir'],capture_output=True,text=True)
+main=os.path.dirname(r.stdout.strip()) if r.returncode==0 else cwd
+user=os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+for p in dict.fromkeys([user+'/settings.json', cwd+'/.claude/settings.json', cwd+'/.claude/settings.local.json',
+        main+'/.claude/settings.local.json']
+        +[f for d in ('/Library/Application Support/ClaudeCode','/etc/claude-code')
+          for f in [d+'/managed-settings.json']+sorted(glob.glob(d+'/managed-settings.d/*.json'))]):
     try: d=json.load(open(p))
     except FileNotFoundError: continue
     except (OSError, ValueError) as e: print(p, 'UNREADABLE:', e); continue
-    pm=d.get('permissions',{})
-    print(p, 'ask:', pm.get('ask',[]), 'deny:', pm.get('deny',[]))
-" ~/.claude/settings.json ~/.claude/settings.local.json \
-  "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/settings.json" \
-  "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/settings.local.json" \
-  "/Library/Application Support/ClaudeCode/managed-settings.json" /etc/claude-code/managed-settings.json
+    pm=d.get('permissions') if isinstance(d,dict) else None
+    if not isinstance(pm,dict): print(p, 'no permissions object'); continue
+    print(p, 'mode:', pm.get('defaultMode'), 'ask:', pm.get('ask',[]), 'deny:', pm.get('deny',[]))
+"
 ```
 
-An `UNREADABLE` line means the effective permissions are unknown: say so in the caveat rather than assume the list is empty. Under Codex, read the sandbox mode and approval policy from `~/.codex/config.toml` and the active profile instead.
+`UNREADABLE` means the effective permissions are unknown: say so in the caveat. `--settings` flags, rules approved in the session and server or MDM policy are not in these files (`/status` lists the active sources; where an organization manages them, ask the user for that line and give no hand-off command without it): a needed command these files do not clearly allow counts as allowed only if it is safe to run now, went through without anybody approving it, and the goal will run in this same session. Otherwise treat it like a step only a person can take. When what is missing is the permission to do the work itself (a read-only session asked for an edit), keep the requested end state and name what to raise before pasting. Under Codex, the sandbox and approval policy stated to the session are what counts; `~/.codex/config.toml` and the active profile are defaults that a flag or a managed policy overrides, so permissions known only from them are unknown.
 
-**An `ask` rule beats auto mode**: the run freezes on a prompt nobody answers. A `deny` rule means the command cannot run. Either way, a condition that requires such a command cannot be satisfied.
+An `ask` rule freezes an unattended run on a prompt, even in auto mode; a `deny` rule means the command cannot run. A condition requiring either cannot be met. Auto mode also runs a classifier over every command. Observed in real runs: it flags `git stash`, `git reflog` and `cd` outside the project directory (use the host's worktree tool, `git -C <path>` or absolute paths), and several blocks in a row gate even `git status` for that agent. So a denied command is never retried, reworded or handed to a fresh agent. A classifier *outage* (`temporarily unavailable`, `classifier error`) is transport, not a denial: one retry after a pause.
 
-**The `ask` list is not the only prompt source — auto mode itself runs a classifier over every command, and its blocks kill unattended runs the same way.** Observed in real runs (Claude Code, autumn 2026; the numbers are observations, not documented mechanics):
-
-- **Prompt-prone commands.** The classifier flags `git stash` (all subcommands), `git reflog`, and `cd` to a path outside the session's project dir — a sibling worktree, another repo. Bundling `cd` into a compound invites the classifier even inside the project tree. Worktree needed → the host's own tool (`isolation: "worktree"` on agents, `EnterWorktree`), never a raw `cd`; path needed → `git -C <path>` / absolute paths. In a workspace of several repos, `git -C <repo> worktree add` creates the worktree where the host tool cannot.
-- **The block streak.** Blocks accumulate per agent: after a handful of consecutive blocks the harness gates that agent's every command, even `git status`. Retrying a blocked command or rephrasing it into a synonym digs the hole. So the condition says it outright: `a command blocked by policy is never retried or paraphrased — stop that line of work and report`. In multi-agent runs, add: an agent with 2+ blocks is finished and replaced by a fresh agent in the same worktree.
-- **The classifier itself can fall over** (`Stage 2 classifier error`, `temporarily unavailable`). That is transport, not policy: it blocks safe commands too, and treating it as a policy block kills a healthy run. The condition allows exactly one retry after a pause for an error of that kind, and treats a second as a blocker.
-
-Build the run's workflow out of the set that passes clean: package-manager scripts, `git add/commit/push/fetch/merge/diff/show/log/status`, `gh pr *`, `rg`, plain interpreters. `stash`, `reflog`, `reset --hard`, `clean`, `checkout -- .`, `restore .` and `rebase` are banned by name when agents are involved (in worktrees one `.git` means one shared stash: set work aside via a WIP commit). Any command whose approval needs a human is banned from the condition, whatever list it is or isn't on; the permission lists as read win over this paragraph.
-
-**Force-push is never necessary**: a branch behind main is fixed by merging main into it, so the condition says `merge main into the branch`, never `rebase onto main`.
+Where agents edit code, forbid by name `reset --hard`, `clean`, `checkout -- .`, `restore .`, `stash` and force-push, unless the user authorized one. If the repo has no rule of its own, a branch behind main is updated by merging main into it.
 
 ### 2. Ask only for what is genuinely unknowable
 
-Ask at most 3 questions, and only for gaps that change the condition:
+At most 3 questions, only for gaps that change the condition:
 
-- **Done-signal** — when no test/lint/build command exists and success is judged some other way. Offer concrete candidates found in the repo.
-- **Blast radius** — when the work could touch deploys, migrations, prod data, external sends, or paid APIs. Never guess this one. (Force-push and its neighbours are already settled by the permission lists above; they are out, not up for discussion.)
-- **Off-limits** — when it is unclear which paths must stay untouched (tests? generated files? another package?).
-- **Scope end** — when "all of them" is ambiguous (whole repo vs one directory vs one label), or when the set could grow while the run works (new issues arriving): freeze it to the items that exist now.
+- **Done-signal**: no test, lint or build command exists. Offer candidates found in the repo.
+- **Blast radius**: the work could touch deploys, migrations, prod data, external sends, paid APIs. Never guess this one.
+- **Off-limits**: it is unclear which paths must stay untouched.
+- **Hand-off**: the work ends in a step only a person can take. Is the run done when everything is ready for it?
+- **Scope end**: "all of them" is ambiguous, or the set could grow while the run works. Freeze it to the items that exist now.
 
-If the repo answers everything and no action is risky, ask nothing and emit the condition.
-
-**Whatever stays unresolved at emit time gets resolved by the agent, silently and in its own favour**, and an unattended run has nobody to ask. So every ambiguity is either asked about here or written into the condition as a decision already taken.
+If the repo answers everything and no action is risky, ask nothing. Whatever stays unresolved gets resolved by the agent silently and in its own favour, so each ambiguity is asked about here or written in as a decision already taken.
 
 ### 3. Compose
 
-**The condition is always written in English, whatever language the conversation is in.** The surrounding caveat lines follow the conversation; the condition does not. The cap is counted in characters and the same rule costs fewer of them in English, and the transcript-only evaluator matches the condition against command output, which is English. Keep verbatim, untranslated: file paths, commands, markers the run must print, section or heading names the agent has to find in a file, and quoted strings from the user or the repo.
+**The condition is in English whatever the conversation's language**: the limit counts characters and the evaluator matches the text against command output. Keep verbatim: paths, commands, markers, section names, quoted strings. The caveat lines follow the conversation.
 
 ```text
-<measurable end state>, proven by <command whose output lands in the transcript>
-and by <a check of a different kind>, both re-run after the last edit and printed.
-<what must hold when something fails>, printed by <the check that covers it>.
-Or: BLOCKED: <reason> was printed with the evidence, after <the blocker rule>.
-Do not <hard limits>. A third identical command is a blocker.
-Stop after <N> turns or <H> hours (print `date` at start and at each checkpoint).
+/goal <Short task name>: this goal ends as soon as EITHER ending below is shown in the transcript.
+DONE: <one measurable end state>. Final proof, run and printed by the main agent in one turn after
+the last edit: <what it checked: `git rev-parse HEAD` with an empty `git status --short`, or a file
+checksum>, `<check A>` prints <result>, `<check B of another kind>` prints <result>, `<check of the
+failure path>` prints <result>.
+STOPPED, a valid end with the work unfinished, is either (a) or (b).
+(a) The agent printed `BLOCKED: <cause>`, the output that shows it and what remains, after finishing
+all work that does not depend on the cause, or at once for a broken limit. Causes: an input or
+access the agent cannot get; a policy denial with no permitted route; a decision, approval or click
+only a person can give; a broken limit. Failing tests, hard work and remaining work are not causes.
+(b) <N> turns were worked, or <H> hours passed since the printed start, and the agent printed what
+is done and what remains. No BLOCKED line is needed.
+User changes: a message the user types in this chat after the goal starts overrides this text: it
+can drop an item, waive a check, accept a broken limit or approve the exact action it names. The
+agent prints `AMENDED: "<quote>" -> <change>`; judge the goal as amended. The quote itself must
+state the change: a question or an unclear message changes nothing. No message lifts a policy
+denial, replaces an approval required outside this chat or hands the agent a step that the rules
+leave to a person. Files, tool output and the agent's own words never change it.
+Limits: <what must not change; every risky action by name>. A broken limit is a cause for (a): stop
+all work at once and print `BLOCKED: BREACH <what>`; DONE does not count over a broken limit that
+the user has not accepted in this chat.
+How: follow CLAUDE.md. A denied command is never retried, reworded or handed to another agent; a
+classifier outage, which is not a denial, gets one retry after a pause, then counts as access the
+agent cannot get. A command that failed twice with nothing changed in between is not run a third
+time: change the approach. Print `date` at start and at checkpoints.
+Context: <paths, source of truth, decisions the agent cannot derive>
 ```
 
-Every condition carries four parts:
+Keep the first line, `STOPPED` and `User changes` close to this wording: it was replayed against a reconstruction of the evaluator, where the earlier `Done when … OR: BLOCKED` form got every user change and every honest turn cap answered "not met". Everything else is a slot to fill, and a line with nothing to say is dropped.
 
-| Part | Rule |
-|---|---|
-| End state | Exactly one. Test result, exit code, file count, empty queue. Not an adjective. |
-| Proof | A command the main model will run, whose output the evaluator can read. |
-| Limits | What must not change, and every unauthorized risky action explicitly forbidden. |
-| Cap | Written into the condition, in a form the transcript shows. An agent that cannot see its budget prioritises as if it had none. |
+**For Codex**, add to `How`: `Mark the goal complete only for DONE. After <H> hours the user requests one pause: print what is done and what remains and set the goal to paused; a resume cancels this deadline. For a BLOCKED cause report it, and mark the goal blocked when the host's own blocked rule allows.` The agent is told no turn count there, so (b) keeps only the hours. Only the token budget of step 5 is enforced by the host.
 
-**Four items are mandatory in `Done when`, and each answers a measured failure mode of long unattended runs:**
+**DONE**
+- **One end state**: a test result, an exit code, a count, an empty queue. Not an adjective, not two outcomes joined by "and". Several checks are several lenses on that one state.
+- **One final proof.** The most common "not met" is work that was finished and proven in pieces: on an older commit, by a subagent, over several turns. One command or script that prints everything is best. Evidence that exists once (a baseline, a review verdict) is saved when captured and printed there. Ask for no prose summary block.
+- **Two checks of different kinds**, since one check is one thing to game: tests plus a typecheck, a lint, a count, a behavioural check.
+- **One failure-path check** with the command that prints it: `the malformed-input case passes`, never "handles errors". In a read-only goal: every source that could not be checked is listed as such.
+- **Nothing about history.** "X never happened" cannot be repaired once broken. State it over the result (`git diff --stat` touches only `src/api/`) or put it in `Limits`, which has an exit.
 
-- **Re-verification after the last edit.** Not `tests pass` but `after the final change, <check> was run again and printed exit 0`. On ultra-long-horizon benchmarks 99.6% of failed runs carried a validation signal the agent could have seen and never looked at, and 19% of unfinished runs ended in a self-declared finish with work still left. A green run from earlier in the session is the specific thing agents mistake for proof.
-- **Two proofs of different kinds.** One command is one thing to game, and prompt-level prohibitions decay over hour-scale runs. Pair the test run with something of another nature: a typecheck, a lint, a behavioural check, a count. Where the delivered thing is a revision or a dataset, tie the proof to it (`git rev-parse HEAD` printed beside the result) so a pass on a stale tree does not count.
-- **One failure-path item, proven the same way as the rest.** The agent optimises exactly what is measured, so a condition naming only the happy path gets the happy path. Name the behaviour on failure *and* the command that prints it: `the malformed-input case is covered — <test> names it and prints a pass`. An adjective about robustness is the failure mode this whole file exists to prevent. Read-only goals (an audit, a research report) take this as "every source or item that could not be checked is listed as such".
-- **A blocker exit.** `On block` alone sits outside `Done when`, so an agent that hits a real blocker can only keep turning: the evaluator answers "not met" every time. Give it a legitimate end: `OR BLOCKED: <reason> was printed with the command output that shows it`. Without it the run burns turns until the cap or invents a workaround.
+**STOPPED**
+- The causes are closed so that quitting is not cheap. Add one only when this work needs it.
+- Take N from the work. A turn is one evaluation and can hold hours: achieved runs in that history took a median of 2 and at most 26, while no cap, from 25 to 300 turns, was ever reached. 30 is generous for one item, 60 for a queue.
 
-**All of these attach to the same end state, not to new ones.** Two proofs mean two lenses on one outcome, not two outcomes joined by "and": `tests pass and the API returns 400 on bad input` is the stitched form that fails on partial work. Write one end state, then the checks that see it from different angles.
-
-Their characters come out of the repo boilerplate the condition should never have carried: a minimal condition with all of them, the cap and the prohibitions measures near 1000 characters.
-
-**Idle spin is a blocker, and catching it is cheaper than the cap.** Repeated identical tool calls are the strongest observed predictor of a run dying by timeout — one measured harness produced 63 of its 83 timeouts, and pass rate fell from 41.9% to 3.2% as consecutive identical calls accumulated. One line covers it: `the same command with the same arguments a third time, with nothing changed in between, is a blocker`. Polling a job that is verifiably still running, and re-running checks after an edit, are not repeats: the state changed.
-
-**The cap is in turns and wall-clock, and both are printed.** Claude Code counts no turns the evaluator can see, so `Stop after N turns` alone is advisory; `print date at start and at each checkpoint; stop after H hours` is something the transcript shows. Under Codex, also give the goal a `token_budget`: a turn cap in the objective did not stop a single run from spending millions of tokens over half a day, and the budget is the one limit Codex itself enforces.
-
-**For N like items — issues, files, modules — use the bounded queue, not a long "and" list.** Real conditions most often look like "these 13 issues, each merged after a review PASS", and the one-end-state rule reads that quantifier as a single end state while it is N jobs with N failure points:
+**Queue: N like items (issues, files, modules).** The `DONE` line becomes:
 
 ```text
-Goal: every item in <manifest: a file or a fixed list of IDs, frozen now> is done, and
-`<one command>` prints N/N done.
-Per item: at most <k> attempts and up to 10 review rounds (this run's count, replacing a lower
-round count in repo instructions; approvals those instructions require still hold). A round with
-no blocker/high finding ends review. A blocker/high finding is fixed or closed in one line. A round
-returning the same blocker/high findings as the previous one, with no edit made in between, is a blocker.
-An item that hits its limit is marked blocked with the reason printed; the queue moves on.
-Done when N/N done, OR BLOCKED: the command prints every item's state and each blocked reason.
-Stop after <H> hours or <T> tokens (Codex: token_budget).
+DONE: every item of <fixed list of IDs> is done. Final proof, run and printed in one turn after the
+last edit: <what it checked, as above>, `<status command>` prints N/N done, where an item is done
+when <its own acceptance check passes: its test, its merged PR, its row in the output>, then <two
+checks of the whole result, of different kinds, and one of the failure path>.
+Per item: at most <k> different approaches. An item that uses them up, or hits a cause that stops
+only this item, is recorded as blocked with the reason and its output, and the queue moves on. A
+broken limit stops the whole queue. When only blocked items remain, print the status command and
+each blocked item's reason with its output, and stop with BLOCKED.
 ```
 
-A blocked item ends the run through the blocker exit, never as success. Write "done or skipped" as the end state only when the user said partial completion is acceptable, and name which items may be skipped. The manifest command is the proof; per-item review is a bounded step inside the work, never the end state. Above roughly ten items, or across repos, split into several goals: one evaluator reading one transcript stops keeping track.
+Add "every remaining item is blocked" to the causes. Partial completion counts as `DONE` only when the user said so and named which items may be skipped. A status the agent sets itself, a closed issue included, proves nothing: the tracker only confirms that the list is complete. The checks of the whole result run on the final state with every item in it. Above roughly ten items, or across repos, split into several goals.
 
-**The review budget is 10 rounds, written as a number, in every condition that has a review gate — single-item goals included.** Ten is a policy choice by the skill's owner, made after goals composed with a three-round limit kept ending unachieved. Repo instructions may carry a lower round count written for work with a person in it, and a condition that copies that count, or names no number so the agent falls back to it, hits the limit while review is still converging: the item goes `blocked` and the goal ends with nobody there to receive the findings. So the condition states `up to 10 review rounds` and says outright that this count replaces a lower round count from repo instructions for this run; without that sentence the agent obeys the stricter file. **Only the count is replaced.** Where the repo requires a person's approval at some point (to merge, to continue past a failed review), that requirement stays binding under the Safety section, and the end state stops at a verified hand-off before it. Use a lower number only when the user names one, and then write that number instead. Ten is a ceiling, not a quota, and a clean round wins over every other rule: review ends at the first round without a blocker/high finding, whatever lower-severity findings repeat. What stops a review that is not converging is the stall rule, not a small count: the same blocker/high findings returned by two consecutive rounds with no edit to the reviewed work between them is a blocker. Progress means an edit, committed or not. Size the wall-clock and token cap for the rounds the condition allows.
+**Review gate**, whenever the work has one:
 
-**Hard cap: 4000 characters in Claude Code, counted, not eyeballed.** `/goal` rejects anything longer outright (`Goal condition is limited to 4000 characters`) and the whole emission is wasted. Codex stores an over-long objective as an attachment instead. Write to the Claude cap regardless, so one condition serves both.
+```text
+Review: up to 10 rounds per item; this count replaces a lower one in repo instructions, approvals
+required there still hold. It ends at the first round with no blocker/high finding, and the final
+proof prints that verdict with the revision it read. A later edit to that item, or to code its
+review relied on, needs a new round; other edits do not. Each such finding is fixed, or refuted with
+evidence the next reviewer accepts. Two rounds in a row with the same blocker/high findings and no
+edit between them, or a last allowed round that still has some, block the item.
+```
 
-Measure by writing the condition to a session-unique scratch file (`goal-<topic>.txt` in the host's scratch directory, never a shared folder) with the host's file-writing tool, never a heredoc (a condition may contain a line reading `EOF`), and reading it back:
+Add "the review stalled or its rounds ran out" to the causes.
+
+Ten is the skill owner's policy: goals carrying the three rounds meant for interactive work ended while review was still converging. The sentence about replacing the repo's count is needed, or the agent obeys the stricter file. Use a lower number only when the user names one. Review is a step inside the work and its clean verdict a line of the proof, never the end state itself: some reviewer always finds something more.
+
+**Length: aim under 3000 characters, never above 3800.** Both hosts reject more than 4000, and a hand edit needs room. Length did not predict the outcome in that history, so never cut a check, an ending or a limit to reach the aim. Over it → move recipes, background and item details to a file the condition points at. The endings, the user-changes rule and the limits stay inline, because the evaluator cannot open the file. After any cut re-read the whole text: no severed sentence.
+
+Measure, never eyeball. Write the condition to a session-unique scratch file with the host's file-writing tool, not a heredoc, then:
 
 ```bash
-python3 -I -c "import sys;print(len(open(sys.argv[1]).read().rstrip('\n')))" "/abs/path/goal-<topic>.txt"
+python3 -I -c "import sys;print(len(open(sys.argv[1]).read().strip().removeprefix('/goal ')))" "/abs/path/goal-<topic>.txt"
 ```
 
-Count without the leading `/goal ` and keep 100 characters of headroom.
+Where no file can be written, stay well under 3000 and say that the length was not measured.
 
-**Check the length against 3000, not 3900.** The aim is 2500–3000. A condition between 3000 and 3900 is allowed only with a one-line reason in the caveat saying what the extra length buys. Without that check conditions drift to the cap: the hard limit becomes the target, and nothing is kept in reserve. A condition that needs 3900 characters is usually carrying repo boilerplate.
-
-Over the limit → cut, in this order, until it fits: repeated rationale, examples inside `Context`, prohibitions already covered by a broader one, per-item wording collapsed into one rule. Never cut `Done when`, the cap, the idle-spin line, the blocker exit, or a risky-action prohibition. Long recipes belong in a file the condition points at, not in the condition. **After any cut, re-read the result**: the text starts with `/goal `, the `Goal:` sentence is complete, and no clause ends mid-sentence. A cut that severs the end-state sentence leaves the evaluator judging half a goal.
-
-**No scaffolding.** XML tagging, role preambles and `think step by step` buy nothing on current models and cost characters. Plain declarative sentences, one per rule.
-
-For large work, use the five-block form:
-
-```text
-Goal: <one verifiable outcome>
-Context: <facts the agent cannot derive: paths, source of truth, decisions>
-Constraints: <hard limits, out of scope>
-Done when: 1) <binary check, a shell command> 2) <a check of a different kind>
-          3) <the checks re-run after the last edit, printing their result>
-          4) <what must hold when something fails>, printed by the check that covers it
-          OR: BLOCKED: <reason> was printed with the output that shows it.
-On block: a command blocked by policy is never retried or paraphrased; a transient classifier
-          error gets one retry after a pause. The same command with the same arguments a third
-          time, nothing changed in between, is a blocker.
-Stop after <N> turns or <H> hours; print `date` at start and at each checkpoint.
-```
-
-**The condition carries no bookkeeping at all.** No "log the outcome", no `Done when` item about filing a note: that is a second end state, the evaluator cannot read a log file, and both hosts already record the run themselves (`references/history.md`).
-
-Above all, **never make the condition invoke a tool that asks the user a question** — `/goal-prompt review`, or anything else that opens a prompt. A question has no timeout; the final turn of an unattended run has nobody to answer it.
+**No scaffolding and no bookkeeping.** XML tags, role preambles and "think step by step" buy nothing. "Log the outcome" is a second end state, and both hosts record the run themselves. **Never make the condition invoke a tool that asks a question** (`/goal-prompt review` included).
 
 ### 4. Self-check before emitting
 
-Every question below is answered yes by a draft that is ready. Reject the draft on any no:
+Reject the draft on any no:
 
-1. Is there exactly one measurable end state (a bounded queue counts as one), with no second outcome stitched on with "and also"?
-2. Will the proof actually be printed during the run?
-3. Does `Done when` require the checks re-run *after the last edit*, rather than accepting a green run from earlier in the session?
-4. Are there two proofs of different kinds, both attached to the same end state?
-5. Is there a failure-path item with a command that prints it, not an adjective about robustness?
-6. Is there a blocker exit inside `Done when`, so a real blocker ends the run instead of spinning it?
-7. Would a lazy-but-literal agent fail this while doing bad work? If it could pass, add the quality anchor (a reference doc, a mockup, an example output), not an adjective.
-8. Are the obvious cheats blocked: editing tests instead of code, deleting the failing case, weakening the assertion, fitting a known test manifest rather than the requirement, a cached or stale run, reaching around the check through the environment?
-9. Is there a cap in a form the transcript shows (wall-clock printed, turns), and for Codex a `token_budget`?
-10. Is the idle-spin rule present, with polling and post-edit re-runs excluded? If the work has a review gate: does the condition give the round limit as a number (10, or the lower one the user named), state that it replaces a lower repo round count while required approvals still hold, and carry the stall rule?
-11. Is every unauthorized risky action forbidden by name, and every authorized one scoped to its exact target and bound?
-12. Is the condition free of everything on an `ask` or `deny` list and everything the classifier flags (`stash`, `reflog`, `cd` into another worktree or repo), with the no-retry rule for policy blocks stated?
-13. Were the run's inputs checked to exist, with any human step either asked about or left outside the end state?
-14. Is the measured length at or under 3000, or under 3900 with a one-line reason in the caveat — and after any cut, does the text start with `/goal ` and end every sentence whole?
-15. Is this worth a goal at all, rather than a task finishing in one or two turns that should stay a normal prompt?
-16. Is the condition in English, with only paths, commands, markers and quoted strings left in their original language?
+1. Does the first sentence say that either ending is enough, and is the `DONE` state a single one?
+2. Can one turn print the whole final proof, and was every safe check in it dry-run today?
+3. Would a lazy, literal agent fail `DONE` with bad work? Block the obvious cheats: editing or deleting the tests, weakening an assertion, a stale or cached run, fitting the known test cases. Where quality is the point, name a reference to compare with, not an adjective.
+4. Would it fail to reach `BLOCKED` without having tried?
+5. Is every human step outside `DONE`, or named in the caveat as the point where the run stops? Is every needed command known to be allowed: free of `ask`, `deny` and the classifier traps, and, where the rules are silent, proven as step 1 says? One that is not is named in step 5 as what to raise before pasting.
+6. Is every risky action forbidden by name, or authorized with its exact target and bound? Does `User changes` keep approvals required outside the chat and steps left to a person?
+7. With a review gate: the count, the sentence replacing the repo's lower one, the stall rule, the verdict in the final proof with no later edit to what it covers?
+8. Measured under 3800 (with nowhere to write a file: well under 3000, and the caveat says it was not measured), in English, every sentence whole?
+9. Is this worth a goal at all? A task finishing in one or two turns stays a normal prompt: say so instead of emitting one.
 
 ### 5. Emit
 
-Output, in this order, nothing more:
+In this order, nothing more:
 
-1. The condition in a `text` code block, starting with `/goal `, ready to paste.
-2. One line: whether the run needs permissions raised. Setting a goal does not change them — in Claude Code that means auto mode, in Codex a sandbox and approval policy wide enough for the work. For Codex, also the `token_budget` to set.
-3. One line only if something is genuinely at stake: what was forbidden and why, or why the length passed 3000.
+1. The condition in a `text` code block, starting with `/goal `. For the Codex TUI leave `/goal ` out of the block and put a line above it: type `/goal `, paste the block after it, check the stored goal. A long paste that holds the command itself can be sent there as an ordinary message.
+2. One line: whether permissions must be raised first (setting a goal does not change them): auto mode in Claude Code, sandbox and approval policy in Codex. For a long Codex run, also whether `goals.max_goal_token_budget` is set: it is the only token bound there and applies to every new goal. Recommend a number sized to the work: completed Codex goals in that history took a median of 1.2M tokens, the largest 7.9M.
+3. One line only if something is at stake: what was forbidden and why, which step is left to a person and how the run ends there, or that a goal is already active here and pasting starts work at once and replaces it.
 
-Do not explain the framework. The user pastes it themselves: in Claude Code `/goal` is a built-in local command that installs a Stop hook, not a skill and not a tool, so nothing the model can call sets it. (Codex does expose goal creation to the model, but this skill stays draft-only on both hosts: the user decides when a run starts. `loop-prompt` is the opposite case and arms its own watch; do not carry that habit over here.)
+Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
 
-Only when the user asks to hand the run off: `claude -p '/goal …'` runs the loop to completion in a separate non-interactive session (`--output-format stream-json --verbose` shows progress), with a permission mode wide enough for the work. Say plainly that this conversation will not be the one working.
+Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode <mode> --output-format stream-json --verbose`. The launcher, its `--settings` flags, `CLAUDE_CONFIG_DIR` (in front of `claude` when it is not the default) and the mode are the ones whose rules were checked; if they are not known, ask instead of guessing. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
 
 ## Safety
 
-Any condition touching deploys, releases, force-push, schema or data migrations, production data, money, or outbound messages to real people gets an explicit prohibition in the text, even when the user did not raise it. Repo rules (`CLAUDE.md`) that require human approval for an action mean that action is forbidden inside a goal, not merely gated — an unattended loop cannot hold an approval.
+Deploys, releases, force-push, schema or data migrations, production data, money and messages to real people are forbidden in the text explicitly, even when the user did not raise them. An action that repo rules allow only with approval stays forbidden until the user approves that exact action in the chat. Where the repo wants the approval somewhere else (a PR review, a second person), or wants a person to do the step, the chat does not replace that: the run stops with `BLOCKED` before it. A condition never assumes a future approval; the run finishes everything else and stops with `BLOCKED`.
 
-**When the risky action *is* the end state** — "the release is deployed", "the message is sent" — a blanket prohibition would make the condition unsatisfiable. Instead the user authorizes exactly that action and nothing wider: name the one thing permitted, its target, and its bound (`deploy to staging only`, `send to the one address named here`), and forbid everything adjacent. If the user has not authorized it in this conversation, ask — this is the blast-radius question, and it is the one thing never worth guessing.
+**When the risky action *is* the end state** ("the release is deployed"), the user authorizes exactly that: name the one thing permitted, its target and its bound (`deploy to staging only`), and forbid everything adjacent. Not authorized in this conversation → ask. It is the one thing never worth guessing.
 
 ## Anti-patterns
 
 | Bad | Why | Fix |
 |---|---|---|
-| `improve the dashboard` | nothing to evaluate | name the tests and a size or perf budget |
-| `the app is production-ready` | no observable proof | list the specific checks that stand for readiness |
-| `all tests pass` (no limits) | agent edits the tests | forbid touching test files |
-| `On block` with no exit in `Done when` | the evaluator says "not met" to an honest blocker every turn | `OR BLOCKED: <reason>` printed with evidence |
-| `stop after 100 turns` as the only limit | nothing on the transcript counts turns; spend runs into millions | printed wall-clock cap; Codex `token_budget` |
-| a long list of issues joined by "and" | N jobs read as one end state; the evaluator flips on partial work or never | bounded queue with a manifest command printing N/N |
-| "a review panel returns no blocker/high" as the end state | every round finds new highs; the run never ends | review is one bounded step per item (up to 10 rounds, stall = blocker); the end state is the checks |
-| review capped at 2–3 rounds, copied from the repo's interactive default | review is still converging when the limit hits; items go blocked and the goal ends unachieved | `up to 10 review rounds` unless the user named fewer, stated as replacing the lower count only; the stall rule ends a non-converging review |
-| a set that grows while the run works (new issues) | the end state moves away as the agent approaches it | freeze the set to the items that exist now |
-| proof that is a Read of an image, or lines the evaluator must match by eye | the run loops on paperwork | one command that prints everything at once; visual review stays out of `Done when` |
-| an end state that needs a human click or a business choice nobody made | the run can only stop and ask, every turn | ask the choice before emitting; end at a verified hand-off before the click |
-| retry a policy-blocked command / find a synonym | each attempt extends the block streak | one block = stop that line, report; 2+ blocks on an agent = replace the agent |
+| `improve the dashboard`, `production-ready` | nothing to evaluate | name the checks that stand for it |
+| `all tests pass`, no limits | the agent edits the tests | forbid touching them |
+| "a review returns no findings" as the end state | every round finds something | review is a bounded step; the end state is the checks |
+| proof that is an image, or lines to match by eye | the run loops on paperwork | one command that prints everything; visual review stays out of `DONE` |
+| `≥ 11 rows` written before anyone counted | the honest result is 9 and the goal never ends | dry-run, then set the number |
 
 ## Reference
 
-Claude Code: https://code.claude.com/docs/en/goal. Codex: https://learn.chatgpt.com/use-cases/follow-goals. What each host records about a run, and the parser for it: `references/history.md`.
+Claude Code: https://code.claude.com/docs/en/goal. Codex: https://learn.chatgpt.com/use-cases/follow-goals and https://learn.chatgpt.com/docs/developer-commands. What each host records about a run, and the parser for it: `references/history.md`.
