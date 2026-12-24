@@ -133,7 +133,7 @@ the revision, two checks of different kinds, and a check of the failure path.
 STOPPED, a valid end with the work unfinished: (a) `BLOCKED: <cause>` with its evidence, for a
 closed list of causes, or (b) <N> turns or <H> hours have passed.
 User changes: what the user types in the chat after the start overrides this text, except policy
-denials and approvals required elsewhere.
+denials, approvals required elsewhere and steps the rules leave to a person.
 Limits: <what must not change, risky actions by name>.
 ```
 
@@ -151,7 +151,7 @@ In Claude Code, `/goal` is a session-scoped prompt-based Stop hook. After each t
 
 - A condition is checkable only if the main model **prints the proof** during the run. "`src/api.ts` is under 200 lines" is unverifiable; "`wc -l src/api.ts` prints a number under 200" is.
 - The agent optimizes exactly what the condition measures. Anything unmeasured degrades freely — so the condition blocks the obvious cheats (editing the tests, deleting the failing case, weakening the assertion).
-- A command on an `ask` or `deny` list freezes the run mid-flight. Force-push is out unless you authorized it: a branch behind main is updated by merging main into it.
+- A command on an `ask` list freezes the run on a prompt nobody answers; one on a `deny` list is refused every time. Force-push is out unless you authorized it: a branch behind main is updated by merging main into it.
 - Auto mode blocks more than those lists: a classifier flags `git stash`, `git reflog` and `cd` outside the session's tree, blocks accumulate per agent until every command is gated, and retrying a blocked command extends the streak. So the condition builds on commands that pass clean and says outright that a blocked command is never retried or paraphrased.
 - Anything destructive or outward-facing gets named in the condition even when the repo already forbids it, because the evaluator cannot read the repo.
 
