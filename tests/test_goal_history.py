@@ -232,6 +232,14 @@ check("at the last pause: waiting for approval" in out and "last not met: typech
 rc, out, err = run([*start("Goal: emoji"), not_met("cut \ud83d here"), notice(PAUSED)], flags=("--reasons",))
 check(rc == 0 and "cut \\ud83d here" in out, f"lone surrogate: rc={rc} {out} {err}")
 
+rc, out, _ = run([*start("Goal: pause only"), not_met("waiting for a click"), notice(PAUSED), not_met("")], flags=("--reasons",))
+check("at the last pause: waiting for a click" in out, f"pause reason without a later one: {out}")
+
+# a condition that quotes the wrapper's closing tag is still one run
+quoted = "Goal: the parser keeps `</command-args>` in a condition"
+rc, out, _ = run([started(quoted), *start(quoted), status(True) | {"attachment": {**status(True)["attachment"], "condition": "/goal " + quoted}}])
+check("invocations=1 accepted=1" in out and "achieved=1" in out and "replaced=0 open=0" in out, f"quoted closing tag: {out}")
+
 # fractional durations survive the median
 rc, out, _ = run([
     user(INV.format("/goal Goal: quick")),

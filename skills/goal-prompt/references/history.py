@@ -55,7 +55,7 @@ from pathlib import Path
 MARKERS = ("/goal</command-name>", "local-command-stdout", "local_command", "informational", "goal_status")
 CANCEL = {"clear", "stop", "off", "reset", "none", "cancel"}
 INVOKE = "<command-name>/goal</command-name>"
-ARGS_RE = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+ARGS_RE = re.compile(r"<command-args>(.*)</command-args>", re.S)   # greedy: a condition may quote the closing tag
 POINTER_RE = re.compile(r"^pasted text file: ([^\n]+\.txt)\. Read this file before continuing\.?\s*$")
 STDOUT = "<local-command-stdout>"
 
@@ -277,7 +277,7 @@ def report_claude(roots, rows, reasons=False):
                   f"iter={r['iterations']} tokens={r['tokens']} not-met={r['not_met']} paused={r['paused']} id={os.path.basename(r['file'])}#{r['uuid']}")
     if reasons:
         for r in sorted(started, key=lambda r: r["ts"]):
-            if (r["reason"] or r["end_reason"]) and (r["outcome"] != "achieved" or r["paused"]):
+            if (r["reason"] or r["pause_reason"] or r["end_reason"]) and (r["outcome"] != "achieved" or r["paused"]):
                 print(f"\n{r['ts'][:16]} {r['outcome']} not-met={r['not_met']} paused={r['paused']} "
                       f"id={os.path.basename(r['file'])}#{r['uuid']}")
                 if r["pause_reason"] and r["pause_reason"] != r["reason"]:

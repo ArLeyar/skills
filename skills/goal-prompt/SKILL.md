@@ -158,10 +158,10 @@ Add "every remaining item is blocked" to the causes. Partial completion counts a
 ```text
 Review: up to 10 rounds per item; this count replaces a lower one in repo instructions, approvals
 required there still hold. It ends at the first round with no blocker/high finding, and the final
-proof prints that verdict with the revision it read. A later edit to that item needs a new round, an
-edit to another item does not. Each such finding is fixed, or refuted with evidence the next
-reviewer accepts. Two rounds in a row with the same blocker/high findings and no edit between them,
-or a last allowed round that still has some, block the item.
+proof prints that verdict with the revision it read. A later edit to that item, or to code its
+review relied on, needs a new round; other edits do not. Each such finding is fixed, or refuted with
+evidence the next reviewer accepts. Two rounds in a row with the same blocker/high findings and no
+edit between them, or a last allowed round that still has some, block the item.
 ```
 
 Add "the review stalled or its rounds ran out" to the causes.
@@ -202,7 +202,7 @@ In this order, nothing more:
 
 Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
 
-Only when the user asks to hand the run off, give them the command, never run it, reading the condition from the measured file so that no quote in it reaches the shell: `c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode auto --output-format stream-json --verbose`. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
+Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode auto --output-format stream-json --verbose`. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
 
 ## Safety
 

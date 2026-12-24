@@ -124,7 +124,7 @@ Writes a paste-ready condition for the native `/goal` command, and learns from h
 
 `/goal` runs your agent unattended until a condition is met. The condition is the whole game: in Claude Code it is judged by a small model that reads **only the transcript** — it runs no commands and opens no files. Most goals fail because the condition asks for something that never gets printed, measures the wrong thing, or requires a command that trips a permission prompt nobody is there to answer.
 
-**Compose** (default) — reads the repo (test/lint/build commands, `CLAUDE.md`, permission `ask`/`deny` lists) and the current conversation, asks at most three questions for what genuinely cannot be derived, and emits one condition under the 4000-character cap:
+**Compose** (default) — reads the repo (test/lint/build commands, `CLAUDE.md`, permission `ask`/`deny` lists) and the current conversation, asks at most three questions for what genuinely cannot be derived, and emits one condition under the 4000-character cap. In outline (the full template is in [`SKILL.md`](skills/goal-prompt/SKILL.md)):
 
 ```text
 <Task name>: this goal ends as soon as EITHER ending below is shown in the transcript.
