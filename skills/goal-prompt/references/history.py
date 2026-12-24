@@ -301,8 +301,8 @@ def report_codex(db, rows):
     # there: SQLite reads through its own locks and adds nothing. A -wal with rows but no -shm is left by a
     # crash, so nobody is writing and a private copy is consistent. No rows in -wal: the main file is complete.
     wal, shm = f"{path}-wal", f"{path}-shm"
-    has_rows = os.path.exists(wal) and os.path.getsize(wal) > 0
-    try:
+    try:   # Codex may start or quit meanwhile: a file that vanishes here is reported, and the next run reads it
+        has_rows = os.path.exists(wal) and os.path.getsize(wal) > 0
         with tempfile.TemporaryDirectory() if has_rows and not os.path.exists(shm) else nullcontext() as tmp:
             if tmp:
                 shutil.copy(wal, os.path.join(tmp, "goals.sqlite-wal"))

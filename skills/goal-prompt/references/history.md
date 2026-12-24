@@ -48,7 +48,7 @@ What the host records, per https://code.claude.com/docs/en/goal:
 
 On disk the achieved and failed entries are `goal_status` attachments carrying `durationMs`,
 `iterations` and `tokens`: turns, wall time and spend *are* recoverable for runs that ended.
-A run with no such entry and no clear is open: still running, abandoned, or cut by a resume.
+A run with no such entry, no clear, no error notice and no newer goal in its place is open: still running, abandoned, or cut by a resume.
 Treat it as censored, not as a failure.
 
 Transcripts live in `~/.claude/projects/<slug>/<session>.jsonl` (under `$CLAUDE_CONFIG_DIR` when it is set); skip `subagents/`. Parse the JSON,
