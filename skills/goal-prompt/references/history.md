@@ -48,7 +48,7 @@ On disk the achieved and failed entries are `goal_status` attachments carrying `
 A run with no such entry and no clear is open: still running, abandoned, or cut by a resume.
 Treat it as censored, not as a failure.
 
-Transcripts live in `~/.claude/projects/<slug>/<session>.jsonl`; skip `subagents/`. Parse the JSON,
+Transcripts live in `~/.claude/projects/<slug>/<session>.jsonl` (under `$CLAUDE_CONFIG_DIR` when it is set); skip `subagents/`. Parse the JSON,
 never grep the raw text: transcripts quote other transcripts, skill files and past errors, and a
 text scan counts every quoted copy of a marker as a run.
 

@@ -2,8 +2,8 @@
 """Goal history from the hosts' own records: Claude Code transcripts and the Codex goals SQLite.
 
 usage: history.py [--claude-root DIR]... [--codex-db PATH] [--rows] [--reasons]
-  default --claude-root: ~/.claude/projects (symlinked config dirs resolve to one file set)
-  default --codex-db:    ~/.codex/goals_1.sqlite (opened read-only; absent = no Codex section)
+  default --claude-root: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects (symlinked config dirs resolve to one file set)
+  default --codex-db:    ~/.codex/goals_1.sqlite (opened read-only, no sidecar files made; absent or unreadable = no Codex section)
   --rows                 also print one metadata line per run (ids, lengths, outcome; never the text)
   --reasons              for every Claude run that was not achieved or was paused, print the evaluator's
                          last not-met reason and the reason it ended. This is transcript text: read it locally, never publish it
@@ -48,6 +48,7 @@ import sqlite3
 import statistics
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 # A line holding none of these is no record this parser reads, so json.loads never sees it. Claude Code
@@ -292,9 +293,17 @@ def report_codex(db, rows):
     if not os.path.exists(db):
         print("codex: no goals database")
         return 0
-    con = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
-    data = con.execute("select thread_id, goal_id, status, tokens_used, time_used_seconds, objective "
-                       "from thread_goals order by created_at_ms desc").fetchall()
+    path = Path(db).resolve()
+    # Codex keeps the database in WAL mode. With no -wal file it is complete on its own, and opening it as
+    # immutable neither creates the sidecar files nor fails where they cannot be created.
+    mode = "mode=ro" if os.path.exists(f"{path}-wal") else "immutable=1"
+    try:
+        with closing(sqlite3.connect(f"{path.as_uri()}?{mode}", uri=True)) as con:
+            data = con.execute("select thread_id, goal_id, status, tokens_used, time_used_seconds, objective "
+                               "from thread_goals order by created_at_ms desc").fetchall()
+    except sqlite3.Error as e:
+        print(f"codex: history unavailable, {e}")
+        return 0
     pointers = resolved = 0   # unresolved pointers keep length None, never the pointer's own length
     out = []
     for thread, goal, status, tok, secs, obj in data:
@@ -329,7 +338,7 @@ def main():
     ap.add_argument("--reasons", action="store_true")
     a = ap.parse_args()
     sys.stdout.reconfigure(errors="backslashreplace")   # a reason can hold half of an emoji
-    rc = report_claude(a.claude_root or ["~/.claude/projects"], a.rows, a.reasons)
+    rc = report_claude(a.claude_root or [os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", "projects")], a.rows, a.reasons)
     rc = max(rc, report_codex(os.path.expanduser(a.codex_db), a.rows))
     return rc
 

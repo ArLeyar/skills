@@ -5,6 +5,7 @@ Run: python3 tests/test_goal_history.py   -> prints OK, exits 0
 """
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -303,5 +304,43 @@ with tempfile.TemporaryDirectory() as d:
     check("codex rows=4 pointers=1 resolved=1" in out, f"codex counts (multiline or quoted pointer must not count): {out}")
     check("codex blocked=1" in out and "length=500" in out, f"pointer length not resolved: {out}")
     check("codex complete=3" in out and "hours=1.5" in out, f"fractional hours lost: {out}")
+
+    # Codex uses WAL: closed cleanly in a directory nobody can write to, it is still read, with no sidecars made
+    ro = os.path.join(d, "ro")
+    os.makedirs(ro)
+    wal = os.path.join(ro, "goals.sqlite")
+    shutil.copy(db, wal)
+    con = sqlite3.connect(wal)
+    check(con.execute("pragma journal_mode=wal").fetchone()[0] == "wal", "no WAL here")
+    con.execute("update thread_goals set tokens_used=2")
+    con.commit()
+    con.close()
+    os.chmod(ro, 0o555)
+    rc, out, err = run([], db=wal)
+    left = os.listdir(ro)
+    os.chmod(ro, 0o755)
+    check(rc == 0 and "codex rows=4" in out and left == ["goals.sqlite"], f"WAL database: {left} {out} {err}")
+    con = sqlite3.connect(wal)   # Codex is running: rows still in the -wal file count
+    con.execute("insert into thread_goals values ('t5','g5','Goal: live','active',null,1,1,9,9)")
+    con.commit()
+    rc, out, err = run([], db=wal)
+    con.close()
+    check("codex rows=5" in out, f"rows in a live WAL: {out} {err}")
+    with open(wal, "w") as fh:
+        fh.write("not a database, " * 99)
+    rc, out, _ = run([*start("Goal: kept"), status(True)], db=wal)
+    check(rc == 0 and "achieved=1" in out and "codex: history unavailable" in out, f"broken database: {rc} {out}")
+
+# the default root follows CLAUDE_CONFIG_DIR
+with tempfile.TemporaryDirectory() as d:
+    for base, goals in ((".claude", 1), ("work", 2)):
+        proj = os.path.join(d, base, "projects", "p")
+        os.makedirs(proj)
+        with open(os.path.join(proj, "s.jsonl"), "w") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for _ in range(goals) for r in [*start("Goal: x"), status(True)]))
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"} | {"HOME": d}
+    for extra, want in (({}, 1), ({"CLAUDE_CONFIG_DIR": os.path.join(d, "work")}, 2)):
+        out = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, env=env | extra).stdout
+        check(f"invocations={want} " in out, f"default root with {extra}: {out}")
 
 print("OK")

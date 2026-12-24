@@ -47,7 +47,7 @@ The conversation is also the cheapest source of constraints: failing test names,
 
 `package.json` scripts / `Makefile` / `pyproject.toml` / `justfile` for the real commands, `CLAUDE.md` / `AGENTS.md` for house rules, `git status` for the tree. Never ask for something a single read answers.
 
-**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take stays outside `DONE`: the end state is the verified hand-off before it.
+**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take stays outside `DONE`: when it is known now, the end state is the verified hand-off before it, and reaching that is `DONE`; one that turns up during the run ends it as `STOPPED`.
 
 **Dry-run the proof.** Run every check that is safe and read-only now, on the machine the goal will use. This catches the conditions no work can satisfy:
 
@@ -57,25 +57,28 @@ The conversation is also the cheapest source of constraints: failing test names,
 
 **Repo rules are referenced, not retyped**: `Follow CLAUDE.md; it governs git, branches and merges.` The agent reads that file; a paraphrase drifts from it. Three things are spelled out all the same: every destructive or outward-facing action (the evaluator cannot see a prohibition that is only in a file), a rule that narrows the repo default for this run, and the review-round count (step 3).
 
-**Read the permission rules: they decide what the run can physically do.**
+**Read the permission rules: they decide what the run can physically do.** Run this in the directory the goal will start in: Claude Code takes the shared project file from there, and the local one from the root of the main checkout, for a worktree too.
 
 ```bash
 python3 -I -c "
-import json,sys
-for p in sys.argv[1:]:
+import json,os,subprocess
+cwd=os.getcwd()
+r=subprocess.run(['git','rev-parse','--path-format=absolute','--git-common-dir'],capture_output=True,text=True)
+main=os.path.dirname(r.stdout.strip()) if r.returncode==0 else cwd
+user=os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+for p in dict.fromkeys([user+'/settings.json', cwd+'/.claude/settings.json', cwd+'/.claude/settings.local.json',
+        main+'/.claude/settings.local.json', '/Library/Application Support/ClaudeCode/managed-settings.json',
+        '/etc/claude-code/managed-settings.json']):
     try: d=json.load(open(p))
     except FileNotFoundError: continue
     except (OSError, ValueError) as e: print(p, 'UNREADABLE:', e); continue
     pm=d.get('permissions') if isinstance(d,dict) else None
     if not isinstance(pm,dict): print(p, 'no permissions object'); continue
     print(p, 'mode:', pm.get('defaultMode'), 'ask:', pm.get('ask',[]), 'deny:', pm.get('deny',[]))
-" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.local.json" \
-  "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/settings.json" \
-  "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/settings.local.json" \
-  "/Library/Application Support/ClaudeCode/managed-settings.json" /etc/claude-code/managed-settings.json
+"
 ```
 
-`UNREADABLE` means the effective permissions are unknown: say so in the caveat. Session flags and rules approved in the session are not in these files: a needed command these files do not clearly allow counts as allowed only if it is safe to run now, went through without anybody approving it, and the goal will run in this same session. Otherwise it stays outside `DONE` and the run stops at a hand-off before it. Under Codex, read the sandbox mode and approval policy from `~/.codex/config.toml` and the active profile instead.
+`UNREADABLE` means the effective permissions are unknown: say so in the caveat. Session flags and rules approved in the session are not in these files: a needed command these files do not clearly allow counts as allowed only if it is safe to run now, went through without anybody approving it, and the goal will run in this same session. Otherwise it stays outside `DONE`, like a step only a person can take. Under Codex, the sandbox and approval policy stated to the session are what counts; `~/.codex/config.toml` and the active profile are defaults that a flag or a managed policy overrides, so permissions known only from them are unknown.
 
 An `ask` rule freezes an unattended run on a prompt, even in auto mode; a `deny` rule means the command cannot run. A condition requiring either cannot be met. Auto mode also runs a classifier over every command. Observed in real runs: it flags `git stash`, `git reflog` and `cd` outside the project directory (use the host's worktree tool, `git -C <path>` or absolute paths), and several blocks in a row gate even `git status` for that agent. So a denied command is never retried, reworded or handed to a fresh agent. A classifier *outage* (`temporarily unavailable`, `classifier error`) is transport, not a denial: one retry after a pause.
 
@@ -202,7 +205,7 @@ In this order, nothing more:
 
 Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
 
-Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode auto --output-format stream-json --verbose`. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
+Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode <mode> --output-format stream-json --verbose`. The launcher, `CLAUDE_CONFIG_DIR` (in front of `claude` when it is not the default) and the mode are the ones whose rules were checked. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
 
 ## Safety
 

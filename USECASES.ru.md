@@ -25,7 +25,7 @@
 
 Аргументов не надо: скилл берёт последнюю согласованную, но не сделанную работу из этого же диалога. Он прочитает `package.json` / `Makefile` / `pyproject.toml` (настоящие команды тестов, линта, сборки), `CLAUDE.md`, `git status`, списки разрешений (`ask` / `deny`) и задаст максимум три вопроса — только то, чего в репозитории нет.
 
-На выходе — готовый к вставке блок:
+На выходе — готовый к вставке блок. Здесь только его начало, полный шаблон лежит в [`SKILL.md`](skills/goal-prompt/SKILL.md):
 
 ```text
 /goal Payments client: this goal ends as soon as EITHER ending below is shown in the transcript. DONE: ...
