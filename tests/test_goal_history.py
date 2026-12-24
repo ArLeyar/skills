@@ -226,6 +226,12 @@ check("one more turn" not in out, f"--reasons listed a run that simply finished:
 rc, out, _ = run([*start("Goal: both"), not_met("proof missing"), status(False, failed=True)], flags=("--reasons",))
 check("last not met: proof missing" in out and "ended: r" in out, f"terminal reason hid the last not-met one: {out}")
 
+rc, out, _ = run([*start("Goal: two reasons"), not_met("waiting for approval"), notice(PAUSED), not_met("typecheck not shown")],
+                 flags=("--reasons",))
+check("at the last pause: waiting for approval" in out and "last not met: typecheck not shown" in out, f"pause reason: {out}")
+rc, out, err = run([*start("Goal: emoji"), not_met("cut \ud83d here"), notice(PAUSED)], flags=("--reasons",))
+check(rc == 0 and "cut \\ud83d here" in out, f"lone surrogate: rc={rc} {out} {err}")
+
 # fractional durations survive the median
 rc, out, _ = run([
     user(INV.format("/goal Goal: quick")),

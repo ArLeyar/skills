@@ -12,7 +12,7 @@ had rejected, summaries in place of the text, and no outcomes. That file is dead
 ```bash
 python3 -I "<skill dir>/references/history.py"          # counts per host
 python3 -I "<skill dir>/references/history.py" --rows   # plus one metadata line per run, never the text
-python3 -I "<skill dir>/references/history.py" --reasons   # the evaluator's last "not met" reason per troubled run
+python3 -I "<skill dir>/references/history.py" --reasons   # per troubled run: the last "not met" reason, and the one at the last pause if it differs
 ```
 
 It prints counts only, except with `--reasons`: that is transcript text, so it stays on this machine

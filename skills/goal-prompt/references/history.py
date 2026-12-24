@@ -110,7 +110,7 @@ def new_run(path, rec, condition):
     return {"file": path, "uuid": rec.get("uuid"), "ts": ts if isinstance(ts, str) else "",
             "cond": bare(condition), "typed": True, "len": len(condition.strip()), "verdict": None, "outcome": "open",
             "iterations": None, "tokens": None, "duration_ms": None,
-            "not_met": 0, "paused": 0, "reason": None, "end_reason": None}
+            "not_met": 0, "paused": 0, "reason": None, "pause_reason": None, "end_reason": None}
 
 
 def parse_transcript(path):
@@ -177,6 +177,7 @@ def parse_transcript(path):
                 note = text_of(rec.get("content"))
                 if active and note.startswith("Goal paused") and "kept finding it unmet" in note:
                     active["paused"] += 1
+                    active["pause_reason"] = active["reason"]
                 elif (active or marked) and note.startswith("Goal cleared after an unrecoverable error"):
                     (active or marked).update(outcome="error", end_reason=note)
                     active = marked = None
@@ -279,6 +280,8 @@ def report_claude(roots, rows, reasons=False):
             if (r["reason"] or r["end_reason"]) and (r["outcome"] != "achieved" or r["paused"]):
                 print(f"\n{r['ts'][:16]} {r['outcome']} not-met={r['not_met']} paused={r['paused']} "
                       f"id={os.path.basename(r['file'])}#{r['uuid']}")
+                if r["pause_reason"] and r["pause_reason"] != r["reason"]:
+                    print(f"  at the last pause: {' '.join(str(r['pause_reason']).split())}")
                 for label in ("reason", "end_reason"):
                     if r[label]:
                         print(f"  {'last not met' if label == 'reason' else 'ended'}: {' '.join(str(r[label]).split())}")
@@ -325,6 +328,7 @@ def main():
     ap.add_argument("--rows", action="store_true")
     ap.add_argument("--reasons", action="store_true")
     a = ap.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")   # a reason can hold half of an emoji
     rc = report_claude(a.claude_root or ["~/.claude/projects"], a.rows, a.reasons)
     rc = max(rc, report_codex(os.path.expanduser(a.codex_db), a.rows))
     return rc
