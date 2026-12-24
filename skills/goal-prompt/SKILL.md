@@ -26,7 +26,7 @@ In Claude Code `/goal` is a prompt-based Stop hook. After every turn the conditi
 - The host gives the evaluator the number of turns since the goal was set or resumed, so a turn cap works. It counts no hours and no tokens: a time cap needs `date` printed.
 - While a subagent or background command runs, evaluation is skipped and the result arrives as a new turn. Polling adds nothing.
 
-Codex judges its own objective against current state instead. It marks a goal `blocked` only after the same blocker has held for three consecutive goal turns, and its objective has the same 4000-character limit. `/goal` takes no budget argument there; a token budget comes from `goals.max_goal_token_budget` in `config.toml`. One condition serves both hosts. A Claude tool named here is an example of the capability, not a requirement.
+Codex judges its own objective against current state instead. It marks a goal `blocked` only after the same blocker has held for three consecutive goal turns, and its objective has the same 4000-character limit. `/goal` takes no budget argument there; a token budget comes from `goals.max_goal_token_budget` in `config.toml`. One condition serves both hosts, with the Codex line of step 3 added there. A Claude tool named here is an example of the capability, not a requirement.
 
 ## Where the goal comes from
 
@@ -47,7 +47,7 @@ The conversation is also the cheapest source of constraints: failing test names,
 
 `package.json` scripts / `Makefile` / `pyproject.toml` / `justfile` for the real commands, `CLAUDE.md` / `AGENTS.md` for house rules, `git status` for the tree. Never ask for something a single read answers.
 
-**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take stays outside `DONE`: when it is known now, the end state is the verified hand-off before it, and reaching that is `DONE`; one that turns up during the run ends it as `STOPPED`.
+**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take stays outside `DONE`: when it is known now, the end state is the verified hand-off before it, reaching that is `DONE`, and the caveat in step 5 says so, since pasting the condition is how the user agrees to it. One that turns up during the run ends it as `STOPPED`.
 
 **Dry-run the proof.** Run every check that is safe and read-only now, on the machine the goal will use. This catches the conditions no work can satisfy:
 
@@ -78,7 +78,7 @@ for p in dict.fromkeys([user+'/settings.json', cwd+'/.claude/settings.json', cwd
 "
 ```
 
-`UNREADABLE` means the effective permissions are unknown: say so in the caveat. Session flags and rules approved in the session are not in these files: a needed command these files do not clearly allow counts as allowed only if it is safe to run now, went through without anybody approving it, and the goal will run in this same session. Otherwise it stays outside `DONE`, like a step only a person can take. Under Codex, the sandbox and approval policy stated to the session are what counts; `~/.codex/config.toml` and the active profile are defaults that a flag or a managed policy overrides, so permissions known only from them are unknown.
+`UNREADABLE` means the effective permissions are unknown: say so in the caveat. `--settings` flags, rules approved in the session and server or MDM policy are not in these files (`/status` lists the active sources): a needed command these files do not clearly allow counts as allowed only if it is safe to run now, went through without anybody approving it, and the goal will run in this same session. Otherwise treat it like a step only a person can take. When what is missing is the permission to do the work itself (a read-only session asked for an edit), keep the requested end state and name what to raise before pasting. Under Codex, the sandbox and approval policy stated to the session are what counts; `~/.codex/config.toml` and the active profile are defaults that a flag or a managed policy overrides, so permissions known only from them are unknown.
 
 An `ask` rule freezes an unattended run on a prompt, even in auto mode; a `deny` rule means the command cannot run. A condition requiring either cannot be met. Auto mode also runs a classifier over every command. Observed in real runs: it flags `git stash`, `git reflog` and `cd` outside the project directory (use the host's worktree tool, `git -C <path>` or absolute paths), and several blocks in a row gate even `git status` for that agent. So a denied command is never retried, reworded or handed to a fresh agent. A classifier *outage* (`temporarily unavailable`, `classifier error`) is transport, not a denial: one retry after a pause.
 
@@ -130,6 +130,8 @@ Context: <paths, source of truth, decisions the agent cannot derive>
 
 Keep the first line, `STOPPED` and `User changes` close to this wording: it was replayed against a reconstruction of the evaluator, where the earlier `Done when … OR: BLOCKED` form got every user change and every honest turn cap answered "not met". Everything else is a slot to fill, and a line with nothing to say is dropped.
 
+**For Codex**, add to `How`: `Mark the goal complete only for DONE. For STOPPED report it, and mark the goal blocked only when the host's own blocked rule allows.` The agent is told no turn count there, so (b) keeps only the hours, and the token budget of step 5 is the real bound.
+
 **DONE**
 - **One end state**: a test result, an exit code, a count, an empty queue. Not an adjective, not two outcomes joined by "and". Several checks are several lenses on that one state.
 - **One final proof.** The most common "not met" is work that was finished and proven in pieces: on an older commit, by a subagent, over several turns. One command or script that prints everything is best. Evidence that exists once (a baseline, a review verdict) is saved when captured and printed there. Ask for no prose summary block.
@@ -179,6 +181,8 @@ Measure, never eyeball. Write the condition to a session-unique scratch file wit
 python3 -I -c "import sys;print(len(open(sys.argv[1]).read().strip().removeprefix('/goal ')))" "/abs/path/goal-<topic>.txt"
 ```
 
+Where no file can be written, stay well under 3000 and say that the length was not measured.
+
 **No scaffolding and no bookkeeping.** XML tags, role preambles and "think step by step" buy nothing. "Log the outcome" is a second end state, and both hosts record the run themselves. **Never make the condition invoke a tool that asks a question** (`/goal-prompt review` included).
 
 ### 4. Self-check before emitting
@@ -201,11 +205,11 @@ In this order, nothing more:
 
 1. The condition in a `text` code block, starting with `/goal `.
 2. One line: whether permissions must be raised first (setting a goal does not change them): auto mode in Claude Code, sandbox and approval policy in Codex. For a long Codex run, also whether `goals.max_goal_token_budget` is set: it is the only token bound there and applies to every new goal. Recommend a number sized to the work: completed Codex goals in that history took a median of 1.2M tokens, the largest 7.9M.
-3. One line only if something is at stake: what was forbidden and why, or that a goal is already active here and pasting starts work at once and replaces it.
+3. One line only if something is at stake: what was forbidden and why, that `DONE` is a hand-off and which step is left to a person, or that a goal is already active here and pasting starts work at once and replaces it.
 
-Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
+In the Codex TUI the user types `/goal ` first and pastes the rest after it: a long paste that contains the command itself can be sent as an ordinary message. Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
 
-Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode <mode> --output-format stream-json --verbose`. The launcher, `CLAUDE_CONFIG_DIR` (in front of `claude` when it is not the default) and the mode are the ones whose rules were checked. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
+Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode <mode> --output-format stream-json --verbose`. The launcher, its `--settings` flags, `CLAUDE_CONFIG_DIR` (in front of `claude` when it is not the default) and the mode are the ones whose rules were checked; if they are not known, ask instead of guessing. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
 
 ## Safety
 

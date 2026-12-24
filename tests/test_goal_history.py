@@ -323,9 +323,16 @@ with tempfile.TemporaryDirectory() as d:
     con = sqlite3.connect(wal)   # Codex is running: rows still in the -wal file count
     con.execute("insert into thread_goals values ('t5','g5','Goal: live','active',null,1,1,9,9)")
     con.commit()
-    rc, out, err = run([], db=wal)
+    crashed = os.path.join(d, "crashed")   # the same rows with no -shm, as after a crash: nothing appears beside them
+    os.makedirs(crashed)
+    for name in ("goals.sqlite", "goals.sqlite-wal"):
+        shutil.copy(os.path.join(ro, name), crashed)
+    before = sorted(os.listdir(ro))
+    for path in (wal, os.path.join(crashed, "goals.sqlite")):
+        rc, out, err = run([], db=path)
+        check("codex rows=5" in out, f"rows in the WAL of {path}: {out} {err}")
+    check(sorted(os.listdir(ro)) == before and len(os.listdir(crashed)) == 2, "reading a WAL database left files")
     con.close()
-    check("codex rows=5" in out, f"rows in a live WAL: {out} {err}")
     with open(wal, "w") as fh:
         fh.write("not a database, " * 99)
     rc, out, _ = run([*start("Goal: kept"), status(True)], db=wal)
@@ -342,5 +349,13 @@ with tempfile.TemporaryDirectory() as d:
     for extra, want in (({}, 1), ({"CLAUDE_CONFIG_DIR": os.path.join(d, "work")}, 2)):
         out = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, env=env | extra).stdout
         check(f"invocations={want} " in out, f"default root with {extra}: {out}")
+    home = os.path.join(d, "codex")
+    os.makedirs(home)
+    con = sqlite3.connect(os.path.join(home, "goals_1.sqlite"))
+    con.execute("create table thread_goals (thread_id, goal_id, objective, status, tokens_used, time_used_seconds, created_at_ms)")
+    con.commit()
+    con.close()
+    out = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, env=env | {"CODEX_HOME": home}).stdout
+    check("codex rows=0" in out, f"CODEX_HOME ignored: {out}")
 
 print("OK")
