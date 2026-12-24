@@ -332,6 +332,13 @@ with tempfile.TemporaryDirectory() as d:
         rc, out, err = run([], db=path)
         check("codex rows=5" in out, f"rows in the WAL of {path}: {out} {err}")
     check(sorted(os.listdir(ro)) == before and len(os.listdir(crashed)) == 2, "reading a WAL database left files")
+    con.execute("pragma wal_checkpoint(truncate)")   # Codex still running, everything moved to the main file
+    con.execute("insert into thread_goals values ('t6','g6','Goal: later','active',null,1,1,9,9)")
+    con.commit()
+    os.chmod(ro, 0o555)   # the live files are read where nothing can be written
+    rc, out, err = run([], db=wal)
+    os.chmod(ro, 0o755)
+    check("codex rows=6" in out, f"live WAL after a checkpoint: {out} {err}")
     con.close()
     with open(wal, "w") as fh:
         fh.write("not a database, " * 99)

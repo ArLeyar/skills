@@ -13,7 +13,7 @@ them produces a correlation neither supports:
   Read the resolved attachment text, not the pointer; take a block's reason from the session
   rollout. Group repeated attempts at one task before counting them as separate runs.
 - **Claude** carries acceptance (set vs rejected), exact length, how each run ended (achieved, by its
-  own limit, failed, error, cleared by hand, replaced by a new goal), pauses, and for finished runs
+  own limit, failed, error, cleared by hand, replaced by a new goal), pauses by the eight-verdict block cap, and for finished runs
   turns, tokens and wall time since the last resume. Open runs are censored, not failures. **Read `--reasons` first**: the
   evaluator says in its own words what was missing, and grouping those sentences finds more than any
   count does. A run cleared or replaced after a pause is usually a failure of the condition.

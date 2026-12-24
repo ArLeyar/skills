@@ -15,6 +15,9 @@ python3 -I "<skill dir>/references/history.py" --rows   # plus one metadata line
 python3 -I "<skill dir>/references/history.py" --reasons   # per troubled run: the last "not met" reason, and the one at the last pause if it differs
 ```
 
+The Codex database is taken from `$CODEX_HOME`, else `~/.codex`. If `config.toml` there sets
+`sqlite_home`, add `--codex-db "<sqlite_home>/goals_1.sqlite"`.
+
 It prints counts only, except with `--reasons`: that is transcript text, so it stays on this machine
 and is paraphrased without names, hosts or quotes anywhere it is published. Exit 2 means `/goal` invocations were found but no verdict record matched any
 of them: the transcript format moved. Fix the shapes in `history.py` and run it again; never report

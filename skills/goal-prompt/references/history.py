@@ -292,23 +292,23 @@ def report_claude(roots, rows, reasons=False):
     return 0
 
 
-def has_rows(wal):
-    return os.path.exists(wal) and os.path.getsize(wal) > 0
-
-
 def report_codex(db, rows):
     if not os.path.exists(db):
         print("codex: no goals database")
         return 0
     path = Path(db).resolve()
-    # Codex keeps the database in WAL mode, where a plain read-only open can create files beside it. With an
-    # empty or absent -wal the file is complete and opens as immutable; otherwise a private copy of both is read.
+    # Codex keeps the database in WAL mode, where a read-only open creates -shm if it is missing. Both files
+    # there: SQLite reads through its own locks and adds nothing. A -wal with rows but no -shm is left by a
+    # crash, so nobody is writing and a private copy is consistent. No rows in -wal: the main file is complete.
+    wal, shm = f"{path}-wal", f"{path}-shm"
+    has_rows = os.path.exists(wal) and os.path.getsize(wal) > 0
     try:
-        with tempfile.TemporaryDirectory() if has_rows(f"{path}-wal") else nullcontext() as tmp:
+        with tempfile.TemporaryDirectory() if has_rows and not os.path.exists(shm) else nullcontext() as tmp:
             if tmp:
-                shutil.copy(f"{path}-wal", os.path.join(tmp, "goals.sqlite-wal"))
+                shutil.copy(wal, os.path.join(tmp, "goals.sqlite-wal"))
                 path = Path(shutil.copy(path, os.path.join(tmp, "goals.sqlite")))
-            with closing(sqlite3.connect(path.as_uri() + ("" if tmp else "?immutable=1"), uri=True)) as con:
+            mode = "mode=rw" if tmp else "mode=ro" if os.path.exists(wal) and os.path.exists(shm) else "immutable=1"
+            with closing(sqlite3.connect(f"{path.as_uri()}?{mode}", uri=True)) as con:
                 data = con.execute("select thread_id, goal_id, status, tokens_used, time_used_seconds, objective "
                                    "from thread_goals order by created_at_ms desc").fetchall()
     except (OSError, sqlite3.Error) as e:

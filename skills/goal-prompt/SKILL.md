@@ -47,7 +47,7 @@ The conversation is also the cheapest source of constraints: failing test names,
 
 `package.json` scripts / `Makefile` / `pyproject.toml` / `justfile` for the real commands, `CLAUDE.md` / `AGENTS.md` for house rules, `git status` for the tree. Never ask for something a single read answers.
 
-**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take stays outside `DONE`: when it is known now, the end state is the verified hand-off before it, reaching that is `DONE`, and the caveat in step 5 says so, since pasting the condition is how the user agrees to it. One that turns up during the run ends it as `STOPPED`.
+**Check that the work can start.** Inputs the run depends on (a file, a branch, credentials, a service) are checked now. A missing one becomes a question. A step only a person can take is never the agent's to finish. If the user agrees, the end state is the verified hand-off before it, and that is `DONE`. Otherwise the requested end state stays: the run does everything else and ends there as `STOPPED`, and the caveat in step 5 says so.
 
 **Dry-run the proof.** Run every check that is safe and read-only now, on the machine the goal will use. This catches the conditions no work can satisfy:
 
@@ -61,14 +61,15 @@ The conversation is also the cheapest source of constraints: failing test names,
 
 ```bash
 python3 -I -c "
-import json,os,subprocess
+import glob,json,os,subprocess
 cwd=os.getcwd()
 r=subprocess.run(['git','rev-parse','--path-format=absolute','--git-common-dir'],capture_output=True,text=True)
 main=os.path.dirname(r.stdout.strip()) if r.returncode==0 else cwd
 user=os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
 for p in dict.fromkeys([user+'/settings.json', cwd+'/.claude/settings.json', cwd+'/.claude/settings.local.json',
-        main+'/.claude/settings.local.json', '/Library/Application Support/ClaudeCode/managed-settings.json',
-        '/etc/claude-code/managed-settings.json']):
+        main+'/.claude/settings.local.json']
+        +[f for d in ('/Library/Application Support/ClaudeCode','/etc/claude-code')
+          for f in [d+'/managed-settings.json']+sorted(glob.glob(d+'/managed-settings.d/*.json'))]):
     try: d=json.load(open(p))
     except FileNotFoundError: continue
     except (OSError, ValueError) as e: print(p, 'UNREADABLE:', e); continue
@@ -91,6 +92,7 @@ At most 3 questions, only for gaps that change the condition:
 - **Done-signal**: no test, lint or build command exists. Offer candidates found in the repo.
 - **Blast radius**: the work could touch deploys, migrations, prod data, external sends, paid APIs. Never guess this one.
 - **Off-limits**: it is unclear which paths must stay untouched.
+- **Hand-off**: the work ends in a step only a person can take. Is the run done when everything is ready for it?
 - **Scope end**: "all of them" is ambiguous, or the set could grow while the run works. Freeze it to the items that exist now.
 
 If the repo answers everything and no action is risky, ask nothing. Whatever stays unresolved gets resolved by the agent silently and in its own favour, so each ambiguity is asked about here or written in as a decision already taken.
@@ -130,7 +132,7 @@ Context: <paths, source of truth, decisions the agent cannot derive>
 
 Keep the first line, `STOPPED` and `User changes` close to this wording: it was replayed against a reconstruction of the evaluator, where the earlier `Done when … OR: BLOCKED` form got every user change and every honest turn cap answered "not met". Everything else is a slot to fill, and a line with nothing to say is dropped.
 
-**For Codex**, add to `How`: `Mark the goal complete only for DONE. For STOPPED report it, and mark the goal blocked only when the host's own blocked rule allows.` The agent is told no turn count there, so (b) keeps only the hours, and the token budget of step 5 is the real bound.
+**For Codex**, add to `How`: `Mark the goal complete only for DONE. After <H> hours the user requests a pause: print what is done and what remains and set the goal to paused. For a BLOCKED cause report it, and mark the goal blocked when the host's own blocked rule allows.` The agent is told no turn count there, so (b) keeps only the hours. Only the token budget of step 5 is enforced by the host.
 
 **DONE**
 - **One end state**: a test result, an exit code, a count, an empty queue. Not an adjective, not two outcomes joined by "and". Several checks are several lenses on that one state.
@@ -193,21 +195,21 @@ Reject the draft on any no:
 2. Can one turn print the whole final proof, and was every safe check in it dry-run today?
 3. Would a lazy, literal agent fail `DONE` with bad work? Block the obvious cheats: editing or deleting the tests, weakening an assertion, a stale or cached run, fitting the known test cases. Where quality is the point, name a reference to compare with, not an adjective.
 4. Would it fail to reach `BLOCKED` without having tried?
-5. Is every human step outside `DONE`, and is every needed command known to be allowed: free of `ask`, `deny` and the classifier traps, and, where the rules are silent, proven as step 1 says?
+5. Is every human step outside `DONE`, or named in the caveat as the point where the run stops? Is every needed command known to be allowed: free of `ask`, `deny` and the classifier traps, and, where the rules are silent, proven as step 1 says?
 6. Is every risky action forbidden by name, or authorized with its exact target and bound? Does `User changes` keep approvals required outside the chat and steps left to a person?
 7. With a review gate: the count, the sentence replacing the repo's lower one, the stall rule, the verdict in the final proof with no later edit to what it covers?
-8. Measured under 3800, in English, every sentence whole?
+8. Measured under 3800 (with nowhere to write a file: well under 3000, and the caveat says it was not measured), in English, every sentence whole?
 9. Is this worth a goal at all? A task finishing in one or two turns stays a normal prompt: say so instead of emitting one.
 
 ### 5. Emit
 
 In this order, nothing more:
 
-1. The condition in a `text` code block, starting with `/goal `.
+1. The condition in a `text` code block, starting with `/goal `. For the Codex TUI leave `/goal ` out of the block and put a line above it: type `/goal `, paste the block after it, check the stored goal. A long paste that holds the command itself can be sent there as an ordinary message.
 2. One line: whether permissions must be raised first (setting a goal does not change them): auto mode in Claude Code, sandbox and approval policy in Codex. For a long Codex run, also whether `goals.max_goal_token_budget` is set: it is the only token bound there and applies to every new goal. Recommend a number sized to the work: completed Codex goals in that history took a median of 1.2M tokens, the largest 7.9M.
-3. One line only if something is at stake: what was forbidden and why, that `DONE` is a hand-off and which step is left to a person, or that a goal is already active here and pasting starts work at once and replaces it.
+3. One line only if something is at stake: what was forbidden and why, which step is left to a person and how the run ends there, or that a goal is already active here and pasting starts work at once and replaces it.
 
-In the Codex TUI the user types `/goal ` first and pastes the rest after it: a long paste that contains the command itself can be sent as an ordinary message. Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
+Do not explain the framework. The user pastes the condition: the user decides when a run starts, on both hosts. For a large change mid-run, emit a full replacement condition (in Codex, `/goal edit`).
 
 Only when the user asks to hand the run off, give them the command, never run it, starting in the directory whose files and permissions were checked and reading the condition from the measured file so that no quote in it reaches the shell: `cd '/abs/path/to/the/checked/worktree' && c=$(cat '/abs/path/goal-<topic>.txt') && [ -n "$c" ] && claude -p "$c" --permission-mode <mode> --output-format stream-json --verbose`. The launcher, its `--settings` flags, `CLAUDE_CONFIG_DIR` (in front of `claude` when it is not the default) and the mode are the ones whose rules were checked; if they are not known, ask instead of guessing. It works in a separate session where nobody can type an approval: such a step ends it as `STOPPED`.
 
