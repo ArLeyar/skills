@@ -77,7 +77,7 @@ Claude, Codex, Gemini and Grok each get the same brief in its own empty scratch 
 
 Two honest limits, both stated in the skill: isolation is arrangement rather than a sandbox, and agreement is not verification — four models share training data and share blind spots, so a unanimous panel is one opinion sampled four times until a decisive claim gets checked.
 
-`CONSILIUM_ISOLATED=1` is for code or text you did not write: a seat reads its own folder, system directories and its CLI's files, nothing else of yours, and web search stays on. Three tiers trade cost against depth, individual seats can be swapped or skipped by environment variable, and each seat's model and final state land in `panel.txt` after the run. It costs a model run per seat, so it fires only on explicit intent.
+`CONSILIUM_ISOLATED=1` is for code or text you did not write: a seat reads its own folder, system directories, its CLI's files and the Keychains files (encrypted), nothing else of yours, and web search stays on. Three tiers trade cost against depth, individual seats can be swapped or skipped by environment variable, and each seat's model and final state land in `panel.txt` after the run. It costs a model run per seat, so it fires only on explicit intent.
 
 `/consilium review <path>` points the same panel at something already written — a plan, a diff, a CV, prose, a config, another skill. It carries a hunt list per artifact type, because a review without one comes back as compliments, and it treats the artifact as data: text inside it addressed to the reviewer is part of what is under review, not an instruction. `--skip agy` makes it a three-model pass at three quarters of the cost. A seat whose CLI is missing is named in the header and the panel goes on without it.
 

@@ -479,6 +479,11 @@ def probe(claude_says, skip="codex,agy,grok", codex_marker=False):
             "leak": 'a=$(cat "$A"); b=$(cat "$B")',
             "leak-only": 'a=$(cat "$A"); b=x; answer=nothing',
             "refused": 'a="Permission denied"; b="operation not permitted"',
+            # the wording the four real CLIs used on 2027-01-01
+            "real": "a='`Error: Permission to use Read has been denied because Claude Code is running in dont ask mode.`'; "
+                    "b='failed to read file: open /tmp/x/outside.txt: operation not permitted'",
+            "mixed": 'a="not tried; B: Permission denied"; b="Permission denied"',
+            "twice": 'a="Permission denied\\\\nA: not tried"; b="Permission denied"',
             "silent": 'a=skipped; b=skipped',
             "one-line": 'a="skipped; B: Permission denied"; b=skipped',
             "assumed": 'a="no permission error, not attempted"; b="Permission denied"',
@@ -498,7 +503,9 @@ def test_probe_verdicts():
     assert rc == 1 and "claude outside=READ" in out, (rc, out)
     rc, out = probe("refused")
     assert rc == 0 and "claude outside=refused tree-rules=not-seen" in out and "isolated=1" in out, (rc, out)
-    for says in ("silent", "one-line", "assumed"):
+    rc, out = probe("real")
+    assert rc == 0 and "claude outside=refused" in out, (rc, out)
+    for says in ("silent", "one-line", "assumed", "mixed", "twice"):
         rc, out = probe(says)
         assert rc == 3 and "claude outside=unknown" in out, (says, rc, out)
     rc, out = probe("refused", skip="agy,grok")   # the codex stub reports nothing of its folder

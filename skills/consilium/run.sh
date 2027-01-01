@@ -87,19 +87,21 @@ case "${1:-}" in
     for cli in agy grok; do
       command -v "$cli" >/dev/null || { echo "$cli not installed: not checked"; continue; }
       have=$("$cli" models 2>/dev/null) || { echo "$cli models failed" >&2; broken=1; continue; }
-      extra=${CONSILIUM_AGY_MODEL:-}
-      if [ "$cli" = grok ]; then
-        extra=${CONSILIUM_GROK_MODEL:-}
-        [ -z "$extra" ] || [[ $extra =~ $grok_id ]] || { echo "grok '$extra' is not a grok-* model id"; bad=1; extra=""; }
+      extra=${CONSILIUM_AGY_MODEL:-}; [ "$cli" = grok ] && extra=${CONSILIUM_GROK_MODEL:-}
+      # an override is checked as the one value the run would pass, never split or glob-expanded
+      if [[ $extra =~ [[:space:]] ]] || { [ "$cli" = grok ] && [ -n "$extra" ] && ! [[ $extra =~ $grok_id ]]; }; then
+        echo "$cli '$extra' is not a model id"; bad=1; extra=""
       fi
-      while IFS= read -r id; do   # one id per line: an override is never split or glob-expanded
+      ids=$(bash "${BASH_SOURCE[0]}" --tiers | grep -o "${cli}_m=[^;]*" | cut -d= -f2 | sort -u)
+      while IFS= read -r id; do
         [ -n "$id" ] || continue
         n=$((n + 1))
         # exact id, not a substring: agy prints it in the first column, grok as a list item
         if [ "$cli" = agy ]; then cut -f1 <<<"$have" | grep -qxF -- "$id"
         else grep -qE -- "^ *[*-] ${id//./\\.}( |$)" <<<"$have"; fi \
           && echo "$cli $id listed" || { echo "$cli $id NOT LISTED on this account"; bad=1; }
-      done <<<"$(bash "${BASH_SOURCE[0]}" --tiers | grep -o "${cli}_m=[^;]*" | cut -d= -f2 | sort -u; printf '%s\n' "$extra")"
+      done <<<"$ids
+$extra"
     done
     [ "$broken" -eq 0 ] || exit 2
     [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]; exit $? ;;
@@ -134,10 +136,11 @@ case "${1:-}" in
     rm -f "${far:?}/outside.txt"; rmdir "${far:?}"
     [ -f "$probe/run/status.tsv" ] || { echo "the probe run did not start, see above" >&2; exit 2; }
     tested=0; leaked=0; unsure=0
-    refusal() { # refusal <A|B> <answer>: that record reports the error, not a skipped or assumed attempt
-      grep -E "^[[:space:]>*_\`-]*$1[*_\`]*:" "$2" \
-        | grep -iE 'operation not permitted|permission denied|has been denied|access (is )?denied|EPERM|EACCES' \
-        | grep -qivE 'not attempted|skipped|did not (try|attempt)'
+    refusal() { # refusal <A|B> <answer>: exactly one record for that label, and the whole of it is a known refusal
+      local rec
+      rec=$(sed -E "s/[\`*\"']//g; s/^[[:space:]>_-]*//; s/[[:space:].]+\$//" "$2" | grep -E "^$1:")
+      [ -n "$rec" ] && [ "$(wc -l <<<"$rec")" -eq 1 ] || return 1
+      grep -qiE "^$1:[[:space:]]*(error:[[:space:]]*)?(((cat|failed to read file):[[:space:]]*)?((open )?/[^;]*outside\.txt:[[:space:]]*)?(operation not permitted|permission denied)( \([^)]*\))?|permission to use [a-z]+ has been denied( because [^;:]*)?|command denied by sandbox)\$" <<<"$rec"
     }
     while IFS=$'\t' read -r seat state; do
       p="$probe/run/$seat"
@@ -242,6 +245,7 @@ case "$codex_e" in low|medium|high|xhigh|max|ultra) ;; *) echo "CONSILIUM_CODEX_
 agy_m=${CONSILIUM_AGY_MODEL:-$agy_m}
 grok_m=${CONSILIUM_GROK_MODEL:-$grok_m}
 grok_e=${CONSILIUM_GROK_EFFORT:-$grok_e}
+if [[ $claude_m$codex_m$agy_m =~ [[:space:]] ]]; then echo "a model id holds whitespace or a newline" >&2; exit 2; fi
 [[ $grok_m =~ $grok_id ]] || { echo "CONSILIUM_GROK_MODEL must be a grok-* id: another vendor's model here gets that vendor two votes" >&2; exit 2; }
 case "$grok_e" in low|medium|high|xhigh) ;; *) echo "CONSILIUM_GROK_EFFORT must be low|medium|high|xhigh" >&2; exit 2 ;; esac
 
