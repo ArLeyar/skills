@@ -43,9 +43,9 @@ tens of minutes, not nine.
 
 ## Network
 
-Every seat is an outbound call. A Codex shell sandbox with network access off fails all three
+Every seat is an outbound call. A Codex shell sandbox with network access off fails all four
 within seconds — `exit:1` across the board, with a connection error in `<DIR>/<seat>.err`.
-That reads exactly like three model failures and is not one. Check the `.err` tail before
+That reads exactly like four model failures and is not one. Check the `.err` tail before
 reporting a dead panel, and re-run the session with network access if that is what it says.
 
 ## Accounts

@@ -2,7 +2,7 @@
 
 For a task whose answer is a list of real-world things that must be true today: companies hiring,
 open vacancies, prices, tools that support a feature. A plain panel is the wrong shape for it.
-Three top models each search the same facts, each returns a different half-checked list, and the
+Top models each search the same facts, each returns a different half-checked list, and the
 lead then pays for a fourth search to find out which entries are real. Measured 2026-11-23 on a
 company search: one usable seat out of three, 9 of its 14 companies failed verification, and the
 verification alone cost about 400 thousand tokens.
@@ -30,19 +30,19 @@ covers the prose only; say in `# Rules` that the table does not count toward it.
 
 ## Step 2. Merge by domain
 
-Read the three tables and build one: a row per domain, with which seats named it and every source
+Read the seats' tables and build one: a row per domain, with which seats named it and every source
 URL they gave. Names differ between seats (a product, a legal entity, a rebrand); the domain is
 the key. When the thing searched for is smaller than a company (a vacancy, a product, a price
 plan), the key is the domain plus its title: one site holds many of those. A domain named by two
-or three seats goes first, but agreement here means only that the name is easy to find.
+or more seats goes first, but agreement here means only that the name is easy to find.
 
 ## Step 3. Verify once
 
-One verifier, not three. The default is a single subagent with web access: it gets the merged
+One verifier, not four. The default is a single subagent with web access: it gets the merged
 table and the numbered conditions and returns, per row, each condition as `yes` / `no` / `unknown`
 with the URL it read and the date on the page.
 
-A seat can verify instead, as a second run in a FRESH run dir with `CONSILIUM_SKIP="codex,agy"` at
+A seat can verify instead, as a second run in a FRESH run dir with `CONSILIUM_SKIP="codex,agy,grok"` at
 `high`. Its return block keeps the two headings the runner checks:
 
 ```
