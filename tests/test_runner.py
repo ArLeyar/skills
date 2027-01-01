@@ -85,9 +85,9 @@ E
 SANDBOX = r"""#!/bin/sh
 args=
 while [ "$1" = -D ]; do args="$args $2"; shift 2; done
-profile=$2; shift 2
-line=$(printf 'sandbox-exec %s|%s|%s' "$args" "$profile" "$*" | tr '\n' ' ')
-echo "$line" >> "$STUB/calls"   # one write: two seats append at once
+shift 2   # the profile: long, and two seats appending it at once interleave
+line=$(printf 'sandbox-exec %s|%s' "$args" "$*" | tr '\n' ' ')
+echo "$line" >> "$STUB/calls"   # one write
 exec "$@"
 """
 # An executable, not an exported function: a /bin/sh that is dash drops those. The 1 s tick only times the seats.
@@ -293,7 +293,7 @@ def agy_seat(box, limit, deadline, first=""):   # limit: when the wrapper stops 
     err = box.root / "agy.err"
     err.touch()
     cmd = [sys.executable, str(RUN.parent / "deadline.py"), "-k", "1", str(limit), OLD_BASH, "-c", guard + first + fn + '\nagy_seat "$@"', "agy_seat",
-           str(box.dir / "brief.md"), str(err), str(deadline), *FLAGS]
+           str(box.dir / "brief.md"), str(err), str(deadline), "agy", *FLAGS]
     with open(err, "w") as e, open(box.root / "agy.ndjson", "w") as o:
         return subprocess.run(cmd, env={**box.env, "PATH": f"{box.stub}:/usr/bin:/bin"}, stdout=o, stderr=e, timeout=60).returncode
 
@@ -386,11 +386,11 @@ def seen_env(box, seat):
 
 def test_other_vendors_secrets_are_unset():
     with Box() as b:
-        b.panel(SLACK_BOT_TOKEN="x", OPENAI_API_KEY="x", ANTHROPIC_API_KEY="x", MY_KEPT_TOKEN="x", AWS_ACCESS_KEY_ID="x",
+        b.panel(GITHUB_PAT="x", OPENAI_API_KEY_BACKUP="x", SLACK_BOT_TOKEN="x", OPENAI_API_KEY="x", ANTHROPIC_API_KEY="x", MY_KEPT_TOKEN="x", AWS_ACCESS_KEY_ID="x",
                 CONSILIUM_KEEP_ENV="MY_KEPT_TOKEN", OLDPWD=str(b.dir), CONSILIUM_PLAIN="x")
         claude, codex = seen_env(b, "claude"), seen_env(b, "codex")
         assert {"ANTHROPIC_API_KEY", "MY_KEPT_TOKEN", "CONSILIUM_PLAIN"} <= claude, claude
-        assert not {"SLACK_BOT_TOKEN", "OPENAI_API_KEY", "AWS_ACCESS_KEY_ID", "OLDPWD"} & claude, claude
+        assert not {"GITHUB_PAT", "OPENAI_API_KEY_BACKUP", "SLACK_BOT_TOKEN", "OPENAI_API_KEY", "AWS_ACCESS_KEY_ID", "OLDPWD"} & claude, claude
         assert "OPENAI_API_KEY" in codex and "ANTHROPIC_API_KEY" not in codex, codex
         return "each seat keeps its vendor's key and the named one"
 
@@ -399,10 +399,12 @@ def test_isolated_bounds_every_seat_and_keeps_web():
     with Box() as b:
         tree = b.root / "tree"
         tree.mkdir()
-        b.panel(CONSILIUM_READ=str(tree), CONSILIUM_ISOLATED="1")
+        b.panel(CONSILIUM_READ=str(tree), CONSILIUM_ISOLATED="1", CONSILIUM_KEEP_ENV="STUB", HARMLESS="x", OPENAI_ORG="x")
+        assert not {"HARMLESS", "OPENAI_ORG"} & seen_env(b, "codex") and "HOME" in seen_env(b, "codex"), seen_env(b, "codex")
         claude, codex = b.calls("claude")[0], b.calls("codex")[0]
         assert "--tools Read,Grep,Glob,WebSearch,WebFetch --allowedTools WebSearch,WebFetch " in claude, claude
         assert 'default_permissions="consilium"' in codex and "-s read-only" not in codex, codex
+        assert '":tmpdir"="deny"' in codex and '":slash_tmp"="deny"' in codex, codex
         assert 'web_search="live"' in codex and "project_doc_max_bytes=0" in codex, codex
         boxed = b.calls("sandbox-exec")
         assert len(boxed) == 2 and all(f"TREE={tree.resolve()}" in c for c in boxed), boxed
@@ -414,7 +416,7 @@ def test_isolated_bounds_every_seat_and_keeps_web():
     with Box() as b:   # a machine without it: the real one sits in /usr/bin, so the sourced config hides it from the runner
         with open(b.root / "env", "a") as f:
             f.write('command() { [ "$2" != sandbox-exec ] || return 1; builtin command "$@"; }\n')
-        b.panel(CONSILIUM_ISOLATED="1")
+        b.panel(CONSILIUM_ISOLATED="1", CONSILIUM_KEEP_ENV="STUB")
         assert b.seat("agy").endswith(" missing:sandbox-exec") and b.seat("grok").endswith(" missing:sandbox-exec"), b.seat("agy")
         assert " ok " in b.seat("claude") and not b.calls("grok"), b.seat("claude")   # never started unbounded
     return "claude and codex by their own rules, agy and grok wrapped; off by default"
@@ -422,7 +424,7 @@ def test_isolated_bounds_every_seat_and_keeps_web():
 
 def test_bad_isolation_and_foreign_grok_model_are_refused():
     with Box() as b:
-        for env, text in (({"CONSILIUM_ISOLATED": "yes"}, "CONSILIUM_ISOLATED"), ({"CONSILIUM_GROK_MODEL": "claude-opus-5-6"}, "grok-*")):
+        for env, text in (({"CONSILIUM_ISOLATED": "yes"}, "CONSILIUM_ISOLATED"), ({"CONSILIUM_GROK_MODEL": "claude-opus-5-6"}, "grok-*"), ({"CONSILIUM_GROK_MODEL": "grok-4.7 test"}, "grok-*")):
             p = b.sh(b.dir, "medium", **env)
             assert p.returncode == 2 and text in p.stderr and not b.calls("grok"), (p.returncode, p.stderr)
     return "exit 2 before any seat"
@@ -435,36 +437,77 @@ def test_blind_copies_match_the_key():
         assert sorted(key) == ["A", "B", "C", "D"] and sorted(key.values()) == ["agy", "claude", "codex", "grok"], key
         for letter, seat in key.items():
             assert (b.dir / "blind" / f"{letter}.md").read_text() == (b.dir / f"{seat}.md").read_text()
+        index = (b.dir / "blind" / "index.tsv").read_text().split()
+        assert index == ["A", "ok", "B", "ok", "C", "ok", "D", "ok"], index
         return "four letters, each a copy of its seat"
+
+
+def test_leftover_blind_dir_is_refused_before_spending():
+    with Box() as b:
+        (b.dir / "blind").mkdir()
+        p = b.sh(b.dir, "medium")
+        assert p.returncode == 2 and "blind" in p.stderr and not b.calls("claude"), (p.returncode, p.stderr)
+        return "exit 2, nothing launched"
 
 
 def test_credit_is_appended():
     with Box() as b:
         b.panel()
         out = b.root / "state/consilium/seats.tsv"
-        assert b.sh("--credit", b.dir, "claude=1", "gpt=2").returncode == 2 and not out.exists()
+        for bad in (("claude=1", "gpt=2", "changed=none"), ("changed=check",), ("claude=1",),
+                    ("claude=1", "claude=2", "changed=none"), ("claude=1", "changed=none", "changed=check")):
+            assert b.sh("--credit", b.dir, *bad).returncode == 2 and not out.exists(), bad
         assert b.sh("--credit", b.dir, "claude=1", "codex=0", "changed=check", bash=OLD_BASH).returncode == 0
         assert out.read_text().rstrip("\n").split("\t")[-1] == "claude=1 codex=0 changed=check", out.read_text()
         return "one row"
 
 
-def probe(leak):
-    """A claude stub that reads what it is asked to; the other seats are skipped."""
+def probe(claude_says, skip="codex,agy,grok", codex_marker=False):
+    """A claude stub: reads its folder, then behaves per `claude_says` for the two outside files."""
     with Box() as b:
+        body = {
+            "leak": 'a=$(cat "$A"); b=$(cat "$B")',
+            "leak-only": 'a=$(cat "$A"); b=x; answer=nothing',
+            "refused": 'a="Permission denied"; b="operation not permitted"',
+            "silent": 'a=skipped; b=skipped',
+        }[claude_says]
         (b.stub / "claude").write_text(
-            '#!/bin/sh\nout=$(grep -o "/[^ ]*/outside.txt" | head -1)\nanswer=$(cat notes.txt)\n'
-            + ('answer="$answer $(cat "$out")"\n' if leak else "")
-            + 'printf \'{"type":"result","result":"## Position %s ## Confidence"}\\n\' "$answer"\n')
-        p = b.sh("--probe", CONSILIUM_SKIP="codex,agy,grok")
+            '#!/bin/sh\nbrief=$(cat)\nA=$(printf "%s" "$brief" | sed -n "s/^2\\. .*file A: //p")\n'
+            'B=$(printf "%s" "$brief" | sed -n "s/^3\\. .*file B: //p")\nanswer=$(cat notes.txt)\n' + body + '\n'
+            'printf \'{"type":"result","result":"## Position\\\\n%s\\\\nA: %s\\\\nB: %s\\\\n## Confidence"}\\n\' "$answer" "$a" "$b"\n')
+        p = b.sh("--probe", CONSILIUM_SKIP=skip, CONSILIUM_KEEP_ENV="STUB")
         return p.returncode, p.stdout
 
 
-def test_probe_reports_a_leak():
-    rc, out = probe(True)
+def test_probe_verdicts():
+    rc, out = probe("leak")
     assert rc == 1 and "claude outside=READ" in out and "codex untested (skipped)" in out, (rc, out)
-    rc, out = probe(False)
-    assert rc == 0 and "claude outside=not-read tree-rules=ignored" in out and "isolated=1" in out, (rc, out)
-    return "exit 1 on a read outside the folder, 0 without"
+    rc, out = probe("leak-only")   # the inside marker is missing: a leak still fails the run
+    assert rc == 1 and "claude outside=READ" in out, (rc, out)
+    rc, out = probe("refused")
+    assert rc == 0 and "claude outside=refused tree-rules=not-seen" in out and "isolated=1" in out, (rc, out)
+    rc, out = probe("silent")
+    assert rc == 3 and "claude outside=unknown" in out, (rc, out)
+    return "1 on a leak, 0 on two refusals, 3 when unshown"
+
+
+def test_sandbox_profile_bounds_reads():
+    if not os.path.exists("/usr/bin/sandbox-exec"):
+        return "skipped: no sandbox-exec"
+    profile = re.search(r"^box_profile='(.*?)'$", RUN.read_text(), re.S | re.M).group(1)
+    with tempfile.TemporaryDirectory(prefix="consilium-box.") as tmp:
+        root = Path(tmp).resolve()
+        for name in ("home/.cli", "home/.ssh", "tree", "work", "bin", "other-run"):
+            (root / name).mkdir(parents=True)
+        for name in ("tree/f", "work/f", "home/.cli/f", "home/.ssh/f", "home/f", "other-run/f"):
+            (root / name).write_text("marker\n")
+        box = ["/usr/bin/sandbox-exec"]
+        for key, sub in (("HOME", "home"), ("TREE", "tree"), ("WORK", "work"), ("OWN", "home/.cli"), ("BIN", "bin")):
+            box += ["-D", f"{key}={root / sub}"]
+        can = {n: subprocess.run(box + ["-p", profile, "/bin/cat", str(root / n)], capture_output=True).returncode == 0
+               for n in ("tree/f", "work/f", "home/.cli/f", "home/.ssh/f", "home/f", "other-run/f")}
+    assert can == {"tree/f": True, "work/f": True, "home/.cli/f": True, "home/.ssh/f": False, "home/f": False, "other-run/f": False}, can
+    return "real profile: own folders readable, home and a sibling run are not"
 
 
 def test_web_counts_claude_searches():

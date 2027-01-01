@@ -35,7 +35,8 @@ What it costs in the guarantees: the seats now share evidence they each pick for
 two of them reading different files can disagree for reasons that have nothing to do with
 judgment. Ask each seat in `## Risks & gaps` to name what it did not read.
 
-**The folder is a boundary only with `CONSILIUM_ISOLATED=1`.** Without it every seat can read outside
+**The folder is a boundary only with `CONSILIUM_ISOLATED=1`** (system directories and each CLI's own
+files stay readable). Without it every seat can read outside
 `<dir>` (measured 2027-01-01 with dummy files). A tree the user did not write is always read isolated.
 Even then `agy` follows `AGENTS.md`/`GEMINI.md` found in the tree: treat its answer on such a tree
 accordingly.
