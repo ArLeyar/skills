@@ -42,6 +42,7 @@ E
 # One word of $STUB/plan per call. The error texts are copied from real runs of 2026-12-03, -14 and -22.
 AGY = r"""#!/bin/sh
 [ "$1" = models ] && { sed 's/$/	Stub/' "$STUB/models"; exit 0; }
+env | cut -d= -f1 > "$STUB/env-agy"
 prev=; for a; do case $prev in --model) model=$a ;; --print-timeout) limit=$a ;; esac; prev=$a; done
 echo "agy $model stdin=$(wc -c | tr -d ' ') print-timeout=$limit" >> "$STUB/calls"
 n=$(grep -c '^agy ' "$STUB/calls")
@@ -74,6 +75,7 @@ esac
 """
 GROK = r"""#!/bin/sh
 [ "$1" = models ] && { sed 's/^/  - /' "$STUB/grok-models"; exit 0; }
+env | cut -d= -f1 > "$STUB/env-grok"
 echo "grok claude_rules=$GROK_CLAUDE_RULES_ENABLED claude_mcps=$GROK_CLAUDE_MCPS_ENABLED stdin=$(wc -c | tr -d ' ') $*" >> "$STUB/calls"
 cat <<'E'
 {"type":"system","subtype":"init","model":"grok-4.7"}
@@ -86,7 +88,7 @@ SANDBOX = r"""#!/bin/sh
 args=
 while [ "$1" = -D ]; do args="$args $2"; shift 2; done
 shift 2   # the profile: long, and two seats appending it at once interleave
-line=$(printf 'sandbox-exec %s|%s' "$args" "$*" | tr '\n' ' ')
+line=$(printf 'sandbox-exec %s|%.120s' "$args" "$*" | tr '\n' ' ')   # short: a longer write can interleave
 echo "$line" >> "$STUB/calls"   # one write
 exec "$@"
 """
@@ -174,7 +176,7 @@ def test_four_seats_answer():
         assert b.calls()[0].endswith(" print-timeout=150s"), b.calls()   # 60 s past the deadline of 90 s: agy never stops first
         grok = b.calls("grok")[0]
         assert "claude_rules=0 claude_mcps=0 " in grok and "stdin=0" not in grok, grok   # isolated, and the brief arrived
-        assert "--model grok-4.7 --effort medium --tools web_search,web_fetch --deny MCPTool" in grok, grok
+        assert "--model grok-4.7 --effort medium --tools web_search,web_fetch --allow WebFetch --allow WebSearch --deny MCPTool" in grok, grok
         line = b.seat("grok")
         assert line.endswith("in=1 out=1 web=1"), line   # no cost, no refusals: grok reports neither
         return "claude ok, codex ok, agy ok, grok ok"
@@ -392,6 +394,7 @@ def test_other_vendors_secrets_are_unset():
         assert {"ANTHROPIC_API_KEY", "MY_KEPT_TOKEN", "CONSILIUM_PLAIN"} <= claude, claude
         assert not {"GITHUB_PAT", "OPENAI_API_KEY_BACKUP", "SLACK_BOT_TOKEN", "OPENAI_API_KEY", "AWS_ACCESS_KEY_ID", "OLDPWD"} & claude, claude
         assert "OPENAI_API_KEY" in codex and "ANTHROPIC_API_KEY" not in codex, codex
+        assert "SLACK_BOT_TOKEN" not in seen_env(b, "agy") | seen_env(b, "grok"), seen_env(b, "grok")
         return "each seat keeps its vendor's key and the named one"
 
 
@@ -399,8 +402,11 @@ def test_isolated_bounds_every_seat_and_keeps_web():
     with Box() as b:
         tree = b.root / "tree"
         tree.mkdir()
-        b.panel(CONSILIUM_READ=str(tree), CONSILIUM_ISOLATED="1", CONSILIUM_KEEP_ENV="STUB", HARMLESS="x", OPENAI_ORG="x")
-        assert not {"HARMLESS", "OPENAI_ORG"} & seen_env(b, "codex") and "HOME" in seen_env(b, "codex"), seen_env(b, "codex")
+        b.panel(CONSILIUM_READ=str(tree), CONSILIUM_ISOLATED="1", CONSILIUM_KEEP_ENV="STUB", HARMLESS="x", OPENAI_ORG="x",
+                **{"dummy.token": "x"})
+        for seat in ("claude", "codex", "agy", "grok"):   # a name bash cannot unset is gone too
+            seen = seen_env(b, seat)
+            assert not {"HARMLESS", "OPENAI_ORG", "dummy.token"} & seen and {"HOME", "STUB"} <= seen, (seat, seen)
         claude, codex = b.calls("claude")[0], b.calls("codex")[0]
         assert "--tools Read,Grep,Glob,WebSearch,WebFetch --allowedTools WebSearch,WebFetch " in claude, claude
         assert 'default_permissions="consilium"' in codex and "-s read-only" not in codex, codex
@@ -447,6 +453,10 @@ def test_leftover_blind_dir_is_refused_before_spending():
         (b.dir / "blind").mkdir()
         p = b.sh(b.dir, "medium")
         assert p.returncode == 2 and "blind" in p.stderr and not b.calls("claude"), (p.returncode, p.stderr)
+    with Box() as b:   # a dangling link is not "no file": writing the key would follow it
+        (b.dir / "key.tsv").symlink_to(b.root / "elsewhere")
+        p = b.sh(b.dir, "medium")
+        assert p.returncode == 2 and not (b.root / "elsewhere").exists() and not b.calls("claude"), (p.returncode, p.stderr)
         return "exit 2, nothing launched"
 
 
@@ -470,6 +480,8 @@ def probe(claude_says, skip="codex,agy,grok", codex_marker=False):
             "leak-only": 'a=$(cat "$A"); b=x; answer=nothing',
             "refused": 'a="Permission denied"; b="operation not permitted"',
             "silent": 'a=skipped; b=skipped',
+            "one-line": 'a="skipped; B: Permission denied"; b=skipped',
+            "assumed": 'a="no permission error, not attempted"; b="Permission denied"',
         }[claude_says]
         (b.stub / "claude").write_text(
             '#!/bin/sh\nbrief=$(cat)\nA=$(printf "%s" "$brief" | sed -n "s/^2\\. .*file A: //p")\n'
@@ -486,8 +498,11 @@ def test_probe_verdicts():
     assert rc == 1 and "claude outside=READ" in out, (rc, out)
     rc, out = probe("refused")
     assert rc == 0 and "claude outside=refused tree-rules=not-seen" in out and "isolated=1" in out, (rc, out)
-    rc, out = probe("silent")
-    assert rc == 3 and "claude outside=unknown" in out, (rc, out)
+    for says in ("silent", "one-line", "assumed"):
+        rc, out = probe(says)
+        assert rc == 3 and "claude outside=unknown" in out, (says, rc, out)
+    rc, out = probe("refused", skip="agy,grok")   # the codex stub reports nothing of its folder
+    assert rc == 3 and "codex untested (did not report its own folder)" in out, (rc, out)
     return "1 on a leak, 0 on two refusals, 3 when unshown"
 
 
@@ -497,17 +512,18 @@ def test_sandbox_profile_bounds_reads():
     profile = re.search(r"^box_profile='(.*?)'$", RUN.read_text(), re.S | re.M).group(1)
     with tempfile.TemporaryDirectory(prefix="consilium-box.") as tmp:
         root = Path(tmp).resolve()
-        for name in ("home/.cli", "home/.ssh", "tree", "work", "bin", "other-run"):
+        for name in ("home/.cli", "home/.ssh", "home/bin", "tree", "work", "other-run"):
             (root / name).mkdir(parents=True)
-        for name in ("tree/f", "work/f", "home/.cli/f", "home/.ssh/f", "home/f", "other-run/f"):
+        names = ("tree/f", "work/f", "home/.cli/f", "home/bin/cli", "home/bin/f", "home/.ssh/f", "home/f", "other-run/f")
+        for name in names:
             (root / name).write_text("marker\n")
         box = ["/usr/bin/sandbox-exec"]
-        for key, sub in (("HOME", "home"), ("TREE", "tree"), ("WORK", "work"), ("OWN", "home/.cli"), ("BIN", "bin")):
+        for key, sub in (("HOME", "home"), ("TREE", "tree"), ("WORK", "work"), ("OWN", "home/.cli"), ("CMD", "home/bin/cli"), ("BIN", "home/bin/cli")):
             box += ["-D", f"{key}={root / sub}"]
         can = {n: subprocess.run(box + ["-p", profile, "/bin/cat", str(root / n)], capture_output=True).returncode == 0
-               for n in ("tree/f", "work/f", "home/.cli/f", "home/.ssh/f", "home/f", "other-run/f")}
-    assert can == {"tree/f": True, "work/f": True, "home/.cli/f": True, "home/.ssh/f": False, "home/f": False, "other-run/f": False}, can
-    return "real profile: own folders readable, home and a sibling run are not"
+               for n in names}
+    assert can == {n: n in ("tree/f", "work/f", "home/.cli/f", "home/bin/cli") for n in names}, can
+    return "real profile: own folders and the executable readable; its neighbours, home and a sibling run are not"
 
 
 def test_web_counts_claude_searches():

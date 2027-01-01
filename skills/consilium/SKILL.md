@@ -17,7 +17,7 @@ models share training data and blind spots, so a unanimous panel is one opinion 
 times until a decisive claim is checked (step 4).
 
 Tiers, second argument of `run.sh` (default `high`). Model ids, efforts, deadlines and budgets live in
-one place, the runner: `run.sh --tiers` prints them, and `run.sh --check` exits 1 when an agy id is
+one place, the runner: `run.sh --tiers` prints them, and `run.sh --check` exits 1 when an agy or grok id is
 not listed on this account (call both by the skill's resolved path, as in step 2).
 
 | Tier | Deadline per seat | When |
@@ -172,7 +172,8 @@ allowlist; web search stays on. The limits are in the runner's header; `agy` and
 `sandbox-exec`, elsewhere they show `missing:sandbox-exec`. Not isolated, variables named like secrets
 are dropped except the seat's own vendor's: hygiene, not a boundary. `CONSILIUM_KEEP_ENV` keeps a
 variable. `run.sh --probe` measures the boundary with dummy files, one cheap run per seat: use it after
-a CLI upgrade; exit 3 means a seat did not show a refusal, so read its answer.
+a CLI upgrade; exit 3 means a seat is unverified (no refusal shown, or it did not finish): read its
+answer or run it again.
 
 `run_in_background: true`, always — the seats take minutes. Do not poll; the completion
 notification is the signal. The per-seat deadline (`CONSILIUM_TIMEOUT`, default by tier from 180 to
@@ -224,7 +225,8 @@ after "no capacity", inside the same deadline. An empty Gemini quota (429) is no
 goes on with the other seats, and `agy.err` says when it resets.
 
 When the answers together pass 60 KB, hand the reading to one subagent: give it the run dir,
-tell it to read `blind/*.md` and `blind/index.tsv`, never `key.tsv`, a `<seat>.md` or a `.log`, and take back the findings sorted as in the
+tell it to read `blind/*.md` and `blind/index.tsv`, never `key.tsv`, a `<seat>.md` or a `.log` (no
+`blind/` directory: the `<seat>.md` files, and the synthesis is reported as not blind), and take back the findings sorted as in the
 `report.md` template of step 5, without a verdict, plus the claims step 4 has to check. The raw
 answers then stay out of this conversation; verify what it returns against the letters it quotes.
 

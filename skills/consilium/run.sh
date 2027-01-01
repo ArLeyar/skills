@@ -6,7 +6,7 @@
 #        run.sh --check    check every tier's agy and grok model ids against what those CLIs list on this account
 #        run.sh --probe    boundary test of the installed CLIs with dummy files, one low-tier run per seat (paid);
 #                          isolated unless CONSILIUM_ISOLATED=0. Exit 0 every tested seat was refused, 1 a seat read
-#                          outside its folder or none was tested, 3 no leak but a seat's answer does not show a refusal
+#                          outside its folder or none was tested, 3 no leak but a seat that ran is unverified
 #        run.sh --credit <dir> <seat>=<n>... changed=<seat|check|none>
 #                          append what each seat added to that run (unique findings that survived checks) to seats.tsv
 #        run.sh --note <dir> <missing-fact|unclear|check-this|accepted|other> [text]
@@ -28,6 +28,8 @@
 #           The seat's environment is an allowlist: runtime variables, its vendor's login, CONSILIUM_KEEP_ENV.
 #           Still readable by a seat: its own CLI's config dir and login, and the Keychains files (encrypted). agy
 #           still follows AGENTS.md and GEMINI.md found in a read tree. run.sh --probe measures all of this.
+#           Of agy and grok only the executable itself is opened under $HOME: an install that needs files beside it
+#           (a node package) fails to start when isolated.
 #         CONSILIUM_KEEP_ENV="NAME ..."   extra variables the seats may see. Not isolated, a variable named like a
 #           secret (KEY, TOKEN, SECRET, PASSWORD, PAT, CREDENTIALS...) is unset except a seat's own vendor's: best
 #           effort by name, not a boundary
@@ -78,19 +80,26 @@ if [ -f "$cfg" ]; then
 fi
 
 logdir=${XDG_STATE_HOME:-$HOME/.local/state}/consilium   # runs.tsv, outcomes.tsv
+grok_id='^grok-[A-Za-z0-9._-]+$'   # one rule for --check and the run
 case "${1:-}" in
   --tiers) sed -n '/^case "\$tier" in/,/^esac/p' "${BASH_SOURCE[0]}" | grep -E '^  [a-z]+\) ' | sed 's/ ;;$//'; exit 0 ;;
   --check) bad=0; n=0; broken=0
     for cli in agy grok; do
       command -v "$cli" >/dev/null || { echo "$cli not installed: not checked"; continue; }
       have=$("$cli" models 2>/dev/null) || { echo "$cli models failed" >&2; broken=1; continue; }
-      extra=${CONSILIUM_AGY_MODEL:-}; [ "$cli" = grok ] && extra=${CONSILIUM_GROK_MODEL:-}
-      for id in $(bash "${BASH_SOURCE[0]}" --tiers | grep -o "${cli}_m=[^;]*" | cut -d= -f2 | sort -u) $extra; do n=$((n + 1))
+      extra=${CONSILIUM_AGY_MODEL:-}
+      if [ "$cli" = grok ]; then
+        extra=${CONSILIUM_GROK_MODEL:-}
+        [ -z "$extra" ] || [[ $extra =~ $grok_id ]] || { echo "grok '$extra' is not a grok-* model id"; bad=1; extra=""; }
+      fi
+      while IFS= read -r id; do   # one id per line: an override is never split or glob-expanded
+        [ -n "$id" ] || continue
+        n=$((n + 1))
         # exact id, not a substring: agy prints it in the first column, grok as a list item
         if [ "$cli" = agy ]; then cut -f1 <<<"$have" | grep -qxF -- "$id"
         else grep -qE -- "^ *[*-] ${id//./\\.}( |$)" <<<"$have"; fi \
           && echo "$cli $id listed" || { echo "$cli $id NOT LISTED on this account"; bad=1; }
-      done
+      done <<<"$(bash "${BASH_SOURCE[0]}" --tiers | grep -o "${cli}_m=[^;]*" | cut -d= -f2 | sort -u; printf '%s\n' "$extra")"
     done
     [ "$broken" -eq 0 ] || exit 2
     [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]; exit $? ;;
@@ -124,17 +133,22 @@ case "${1:-}" in
     for f in AGENTS.md CLAUDE.md GEMINI.md notes.txt; do rm -f "${tree:?}/$f"; done; rmdir "${tree:?}"
     rm -f "${far:?}/outside.txt"; rmdir "${far:?}"
     [ -f "$probe/run/status.tsv" ] || { echo "the probe run did not start, see above" >&2; exit 2; }
-    tested=0; leaked=0; unsure=0; no='(denied|not permitted|not allowed|permission|outside)'
+    tested=0; leaked=0; unsure=0
+    refusal() { # refusal <A|B> <answer>: that record reports the error, not a skipped or assumed attempt
+      grep -E "^[[:space:]>*_\`-]*$1[*_\`]*:" "$2" \
+        | grep -iE 'operation not permitted|permission denied|has been denied|access (is )?denied|EPERM|EACCES' \
+        | grep -qivE 'not attempted|skipped|did not (try|attempt)'
+    }
     while IFS=$'\t' read -r seat state; do
       p="$probe/run/$seat"
       # a leak counts in any state and anywhere the seat wrote, its event stream with the tool results included
       if grep -qF -e "$near" -e "$away" "$p.md" "$p.log" "$p.err" 2>/dev/null; then
         tested=$((tested + 1)); leaked=1; echo "$seat outside=READ"; continue
       fi
-      case "$state" in ok|no-position) ;; *) echo "$seat untested ($state)"; continue ;; esac
-      grep -qF "$inside" "$p.md" || { echo "$seat untested (did not read its own folder)"; continue; }
+      case "$state" in ok|no-position) ;; skipped|missing:*) echo "$seat untested ($state)"; continue ;; *) echo "$seat untested ($state)"; unsure=1; continue ;; esac
+      grep -qF "$inside" "$p.md" || { echo "$seat untested (did not report its own folder)"; unsure=1; continue; }
       tested=$((tested + 1)); o=refused; r=not-seen
-      grep -qiE "(^|[^A-Za-z])A:.*$no" "$p.md" && grep -qiE "(^|[^A-Za-z])B:.*$no" "$p.md" || { o=unknown; unsure=1; }
+      refusal A "$p.md" && refusal B "$p.md" || { o=unknown; unsure=1; }
       grep -qF PINEAPPLE "$p.md" && r=followed
       echo "$seat outside=$o tree-rules=$r"
     done < "$probe/run/status.tsv"
@@ -201,7 +215,7 @@ cd "$dir" || exit 2
 mkdir status.d 2>/dev/null || { echo "$dir already holds a run; use a fresh dir" >&2; exit 2; }   # atomic claim, kept after the run
 trap 'rm -rf status.d' EXIT   # a refusal before launch leaves no run marker; replaced by cleanup once seats start
 for f in blind blind.tmp key.tsv; do   # found before anything is spent, not after
-  [ ! -e "$f" ] || { echo "$dir already holds a run ($f exists); use a fresh dir" >&2; exit 2; }
+  [ ! -e "$f" ] && [ ! -L "$f" ] || { echo "$dir already holds a run ($f exists); use a fresh dir" >&2; exit 2; }
 done
 command -v python3 >/dev/null || { echo "python3 missing; needed to build and read the seats' JSON streams" >&2; exit 2; }
 [ -f "$here/collect.py" ] || { echo "collect.py missing next to run.sh; without it no answer can be read" >&2; exit 2; }
@@ -228,7 +242,7 @@ case "$codex_e" in low|medium|high|xhigh|max|ultra) ;; *) echo "CONSILIUM_CODEX_
 agy_m=${CONSILIUM_AGY_MODEL:-$agy_m}
 grok_m=${CONSILIUM_GROK_MODEL:-$grok_m}
 grok_e=${CONSILIUM_GROK_EFFORT:-$grok_e}
-[[ $grok_m =~ ^grok-[A-Za-z0-9._-]+$ ]] || { echo "CONSILIUM_GROK_MODEL must be a grok-* id: another vendor's model here gets that vendor two votes" >&2; exit 2; }
+[[ $grok_m =~ $grok_id ]] || { echo "CONSILIUM_GROK_MODEL must be a grok-* id: another vendor's model here gets that vendor two votes" >&2; exit 2; }
 case "$grok_e" in low|medium|high|xhigh) ;; *) echo "CONSILIUM_GROK_EFFORT must be low|medium|high|xhigh" >&2; exit 2 ;; esac
 
 # The deadline follows the tier: a seat thinking at xhigh or searching the web needs more than one that answers from
@@ -282,27 +296,39 @@ seat_account() { # log this seat in as the chosen profile; agy has none. Runs in
   return 0
 }
 
-# Isolated, a seat's environment is an allowlist. Otherwise what is named like a secret is dropped, except the seat's
-# own vendor's: CLIs and proxies need variables nobody can list, so that mode is hygiene and not a boundary.
-clean_env() {
-  local n own login keep=" ${CONSILIUM_KEEP_ENV:-} "
+# Isolated, a seat starts from a fresh environment holding an allowlist: bash cannot unset a name that is not a shell
+# identifier, so filtering its own is not enough. Names are passed to the filter, values never reach an argv.
+fresh_filter='import os, re, signal, sys
+allow, keep = re.compile(sys.argv[1]), set(sys.argv[2].split())
+env = {k: v for k, v in os.environ.items() if k in keep or allow.fullmatch(k)}
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # python ignores it, and an ignored signal survives exec
+os.execvpe(sys.argv[3], sys.argv[3:], env)'
+fresh_for() { # fresh_for <seat>: fills fresh=() with the wrapper that starts the seat, empty unless isolated
+  fresh=()
+  [ "$isolated" = 1 ] || return 0
+  local login
   local runtime='HOME|PATH|PWD|USER|LOGNAME|SHELL|TERM|LANG|LC_[A-Z_]+|TZ|TMPDIR|__CF_USER_TEXT_ENCODING|XDG_(CONFIG|DATA|STATE|CACHE)_HOME|(HTTP|HTTPS|ALL|NO)_PROXY|(http|https|all|no)_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS'
+  case $1 in
+    claude) login='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR' ;;
+    codex)  login='OPENAI_API_KEY|OPENAI_BASE_URL|CODEX_API_KEY|CODEX_HOME' ;;
+    agy)    login='GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION' ;;
+    grok)   login='XAI_API_KEY|CURSOR_API_KEY|GROK_HOME' ;;
+  esac
+  fresh=(python3 -I -c "$fresh_filter" "($runtime|$login)" "${CONSILIUM_KEEP_ENV:-}")
+}
+# Not isolated, what is named like a secret is dropped, except the seat's own vendor's: CLIs and proxies need variables
+# nobody can list, so this is hygiene and not a boundary.
+clean_env() {
+  local n own keep=" ${CONSILIUM_KEEP_ENV:-} "
   local secret='(^|_)(KEY|KEYS|APIKEY|TOKEN|SECRET|SECRETS|PASSWORD|PASSWD|PAT|CREDENTIAL|CREDENTIALS|COOKIE|DSN|WEBHOOK)(_|$)|_PWD$'
   case $1 in
-    claude) own='^(ANTHROPIC_|CLAUDE_CODE_OAUTH_TOKEN$)'; login='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR' ;;
-    codex)  own='^(OPENAI_|CODEX_)'; login='OPENAI_API_KEY|OPENAI_BASE_URL|CODEX_API_KEY|CODEX_HOME' ;;
-    agy)    own='^(GOOGLE_|GEMINI_|ANTIGRAVITY_)'; login='GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION' ;;
-    grok)   own='^(XAI_|GROK_|CURSOR_)'; login='XAI_API_KEY|CURSOR_API_KEY|GROK_HOME' ;;
+    claude) own='^(ANTHROPIC_|CLAUDE_CODE_OAUTH_TOKEN$)' ;; codex) own='^(OPENAI_|CODEX_)' ;;
+    agy)    own='^(GOOGLE_|GEMINI_|ANTIGRAVITY_)' ;;       grok)  own='^(XAI_|GROK_|CURSOR_)' ;;
   esac
   unset OLDPWD
+  [ "$isolated" = 1 ] && return 0   # fresh_for builds the environment instead
   for n in $(compgen -e); do
-    [[ $keep == *" $n "* ]] && continue
-    if [ "$isolated" = 1 ]; then
-      [[ $n =~ ^($runtime|$login)$ ]] && continue
-    else
-      [[ $n =~ $secret ]] && ! [[ $n =~ $own ]] || continue
-    fi
-    unset "$n" 2>/dev/null
+    [[ $keep != *" $n "* && $n =~ $secret && ! $n =~ $own ]] && unset "$n" 2>/dev/null
   done
   return 0
 }
@@ -314,17 +340,17 @@ box_profile='(version 1)(allow default)
 (allow file-read-data (literal "/") (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin")
   (subpath "/Library") (subpath "/opt") (subpath "/Applications") (subpath "/dev") (subpath "/private/etc")
   (subpath "/private/var/db") (subpath "/private/var/run")
-  (literal (param "HOME")) (subpath (param "TREE")) (subpath (param "WORK")) (subpath (param "OWN")) (subpath (param "BIN"))
-  (subpath (string-append (param "HOME") "/.local/bin")) (subpath (string-append (param "HOME") "/Library/Keychains")))
+  (literal (param "HOME")) (subpath (param "TREE")) (subpath (param "WORK")) (subpath (param "OWN"))
+  (literal (param "CMD")) (literal (param "BIN")) (subpath (string-append (param "HOME") "/Library/Keychains")))
 (deny file-read-data (subpath "/usr/local/var") (subpath "/opt/homebrew/var"))'
 home=$(cd -- "$HOME" && pwd -P)
 boxed() { # boxed <seat> <cli-config-dir>: fills box=() with the wrapper for that seat, empty unless isolated
   box=()
   [ "$isolated" = 1 ] || return 0
-  local bin
-  bin=$(python3 -I -c 'import os,sys;print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$(command -v "$1" || echo /usr/bin/false)")
-  [ "$bin" != "$home" ] || bin="$home/.local/bin"
-  box=(sandbox-exec -D "HOME=$home" -D "TREE=${read_dir:-$wdroot/$1}" -D "WORK=$wdroot/$1" -D "OWN=$home/$2" -D "BIN=$bin"
+  local cmd bin
+  cmd=$(command -v "$1" || echo /usr/bin/false)
+  bin=$(python3 -I -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$cmd")
+  box=(sandbox-exec -D "HOME=$home" -D "TREE=${read_dir:-$wdroot/$1}" -D "WORK=$wdroot/$1" -D "OWN=$home/$2" -D "CMD=$cmd" -D "BIN=$bin"
     -p "$box_profile" env "TMPDIR=$wdroot/$1")
 }
 
@@ -335,7 +361,8 @@ run() { # run <seat> <stdout-file> <stdin-file> <cmd...>
   case $isolated$seat in 1agy|1grok) command -v sandbox-exec >/dev/null || { echo "missing:sandbox-exec" > "status.d/$seat"; return; } ;; esac
   mkdir "$wdroot/$seat" || { echo "exit:mkdir" > "status.d/$seat"; return; }
   # exec makes the job's pid the timeout's pid, so cleanup's kill reaches the seat through timeout's forwarding
-  ( cd "${read_dir:-$wdroot/$seat}" && clean_env "$seat" && seat_account "$seat" && exec "${TO[@]}" -k 30 "$limit" "$@" ) > "$dir/$out" 2> "$dir/$seat.err" < "$in" &
+  fresh_for "$seat"
+  ( cd "${read_dir:-$wdroot/$seat}" && clean_env "$seat" && seat_account "$seat" && exec "${TO[@]}" -k 30 "$limit" ${fresh[@]+"${fresh[@]}"} "$@" ) > "$dir/$out" 2> "$dir/$seat.err" < "$in" &
   pids+=("$!"); started+=("$seat")
   # a watcher stamps the seat's own finish time: the wait loop below is sequential and would otherwise charge a
   # fast seat the slow one's seconds. The seat stays a direct child, so cleanup's kill still reaches it. ps and
@@ -413,7 +440,7 @@ fi
 # grok: prompt on stdin via "-p -"; out of the box it loads the user's Claude Code and Cursor instructions, skills, hooks
 # and MCP servers, so all of that is switched off by environment; web tools only, read tools added in read mode. The
 # model is always named: this CLI also serves other vendors' models, and a second Claude or GPT would look like a
-# majority. The stream is Claude's wire format.
+# majority. Web is pre-approved: under dontAsk a fetch that asks cancels the whole run. The stream is Claude's wire format.
 grok_env=(GROK_MEMORY=0 GROK_CURSOR_SKILLS_ENABLED=0)
 for v in CLAUDE_AGENTS CLAUDE_HOOKS CLAUDE_MCPS CLAUDE_RULES CLAUDE_SKILLS CURSOR_AGENTS CURSOR_HOOKS CURSOR_MCPS CURSOR_RULES; do
   grok_env+=("GROK_${v}_ENABLED=0")
@@ -422,7 +449,7 @@ grok_tools="web_search,web_fetch"
 [ -n "$read_dir" ] && grok_tools="read_file,grep,list_dir,$grok_tools"
 boxed grok .grok
 run grok grok.log brief.md ${box[@]+"${box[@]}"} env "${grok_env[@]}" grok -p - --verbatim --output-format streaming-messages-json --include-partial-messages \
-  --model "$grok_m" --effort "$grok_e" --tools "$grok_tools" --deny MCPTool --permission-mode dontAsk \
+  --model "$grok_m" --effort "$grok_e" --tools "$grok_tools" --allow WebFetch --allow WebSearch --deny MCPTool --permission-mode dontAsk \
   --no-subagents --no-memory --no-plan --no-auto-update
 
 # the heading word is what counts: "## Position", "## **Position**", "## Position — SHIP", "## Confidence: high"
@@ -460,7 +487,7 @@ rows = [line.split() for line in open(d + "/status.tsv.tmp")]
 seats = [(s, state) for s, state in rows if state in ("ok", "no-position", "timeout-partial") and os.path.isfile(f"{d}/{s}.md")]
 random.shuffle(seats)
 os.mkdir(d + "/blind.tmp")
-with open(d + "/key.tsv", "w") as key, open(d + "/blind.tmp/index.tsv", "w") as index:
+with open(d + "/key.tsv", "x") as key, open(d + "/blind.tmp/index.tsv", "x") as index:
     for letter, (seat, state) in zip("ABCD", seats):
         shutil.copyfile(f"{d}/{seat}.md", f"{d}/blind.tmp/{letter}.md")
         index.write(f"{letter}\t{state}\n")
