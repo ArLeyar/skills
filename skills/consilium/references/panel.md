@@ -10,9 +10,10 @@ Panel and how each is reached (measured 2026-09-16, web reach re-measured 2026-1
 | claude | Claude Opus 5.6 (`claude-opus-5-6`; effort medium, high, xhigh, max on the medium, high, max, ultra tiers); low tier `sonnet` | `claude -p`, brief on stdin | web search/fetch only; no file tools, no hooks, no user settings, no MCP, no skills, no saved transcript, spend capped (`CONSILIUM_CLAUDE_BUDGET`, default by tier) |
 | codex | GPT-6.3 Astra (`gpt-6.3-astra`; medium tier `gpt-6.2-sol`) | `codex exec -s read-only --ephemeral -c web_search="live"`, brief on stdin | native web search; shell without network or writes; user config and rules ignored, effort set per tier |
 | agy | Gemini 4 Neon (`gemini-4-neon-high` on medium and high, `gemini-4-neon-xhigh` on max and ultra; low tier Hydrogen, `gemini-4-hydrogen-low`) | `agy --print='' --input-format stream-json --mode plan`, brief as one NDJSON line on stdin | web search; read-only plan mode; briefs over 165 KB are refused for this seat (above that agy delivers part of the prompt and reports success) |
+| grok | Grok 4.7 (`grok-4.7`; effort low, medium, high on the low, medium, high tiers, xhigh on max and ultra) | `grok -p - --output-format streaming-messages-json`, brief on stdin | web search and fetch only (read mode adds `read_file`, `grep`, `list_dir`); no shell or edit tools, no subagents, no memory; Claude Code and Cursor instructions, skills, hooks and MCP servers switched off by `GROK_*_ENABLED=0` |
 
 Swap one seat of any tier with `CONSILIUM_CLAUDE_MODEL` / `CONSILIUM_CODEX_MODEL` /
-`CONSILIUM_AGY_MODEL` (effort: `CONSILIUM_CLAUDE_EFFORT`, `CONSILIUM_CODEX_EFFORT`), drop a seat with `CONSILIUM_SKIP="codex,agy"`. What actually ran, per seat,
+`CONSILIUM_AGY_MODEL` / `CONSILIUM_GROK_MODEL` (effort: `CONSILIUM_CLAUDE_EFFORT`, `CONSILIUM_CODEX_EFFORT`, `CONSILIUM_GROK_EFFORT`), drop a seat with `CONSILIUM_SKIP="codex,agy"`. What actually ran, per seat,
 is in `<DIR>/panel.txt` after the run.
 
 **The claude seat can be answered by an older model.** When a safety classifier flags the brief,
@@ -30,13 +31,19 @@ took 160 s, but over 2 runs only, and nobody has compared the answers, so `high`
 `CONSILIUM_AGY_MODEL=gemini-4-neon-xhigh` for one run. Only an id that `agy models` prints is valid
 here; on an account that does not list Neon, set `CONSILIUM_AGY_MODEL` to one it does.
 
+The grok CLI also lists Claude, GPT and Gemini models (`grok models`). Keep this seat on a `grok-*` id:
+another vendor's model here gives that vendor two votes. `grok usage` shows the plan's weekly limit.
+
+After a CLI upgrade run `run.sh --probe`: it says per seat whether a file outside the folder was read
+with `CONSILIUM_ISOLATED=1`, and whether rule files in a read tree were obeyed.
+
 **When agy fails, the runner tries again only after a 503** (`agy_seat` in `run.sh`), inside the same
 deadline:
 
 | Error in `agy.err` | What happens | `panel.txt` |
 |---|---|---|
 | 503, no capacity | the same model once more after 10 s | `retry=503` |
-| 429, quota reached | nothing, the panel goes on with two seats | the seat's `exit:<n>` |
+| 429, quota reached | nothing, the panel goes on with the others | the seat's `exit:<n>` |
 | 404, lost login, anything else | nothing: it would fail the same way | the seat's `exit:<n>` |
 
 No other model stands in on a 429. All Gemini models share one five-hour and one weekly limit (`agy
@@ -48,7 +55,7 @@ like a majority. `agy.err` and `agy usage` say when the quota resets.
 plain `codex` on whatever account those are logged into, and nothing is exported. A second
 account is opt-in: `CONSILIUM_PROFILE=<name>` runs the claude and codex seats with
 `CLAUDE_CONFIG_DIR=~/.claude-<name>` and `CODEX_HOME=~/.codex-<name>`, and is refused before any
-seat starts if either directory is missing. `default` is the ordinary account, and agy has no
+seat starts if either directory is missing. `default` is the ordinary account; agy and grok have no
 profiles at all.
 
 Per machine, the choice can follow the working directory instead of being typed: set

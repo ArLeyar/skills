@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn one seat's JSON event stream into its answer file and a usage line.
 
-usage: collect.py <claude|codex|agy> <stream-file> <answer-file>
+usage: collect.py <claude|codex|agy|grok> <stream-file> <answer-file>
 stdout: one line of key=value facts (tokens, cost, web calls, denied tools, a model that stepped in) for panel.txt
 exit:   0 = the seat's own final answer   3 = partial text from a seat that never finished   1 = nothing
 
@@ -32,7 +32,7 @@ def why(msg):  # lands in <seat>.err: a seat that ends without an answer says so
     print(msg, file=sys.stderr)
 
 
-def claude(evs):
+def claude(evs, requested=""):
     final, last, facts, flying = None, "", {}, []
     authors = {}   # finished text -> the model that wrote it
     asked = said = writing = ""   # a flagged request is re-run on an older model, and only the messages say so
@@ -51,8 +51,8 @@ def claude(evs):
             flying = []
             blocks = (e.get("message") or {}).get("content") or []
             text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
-            web.update(b.get("id") for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"
-                       and b.get("name") in ("WebSearch", "WebFetch"))
+            web.update(b.get("id") for b in blocks if isinstance(b, dict) and b.get("type") in ("tool_use", "server_tool_use")
+                       and b.get("name") in ("WebSearch", "WebFetch", "web_search", "web_fetch"))
             if text.strip():
                 last = text
                 said = authors[text.strip()] = str(e["message"].get("model") or "")
@@ -78,9 +78,20 @@ def claude(evs):
         wrote = writing if fly.strip() else said
     if web:
         facts["web"] = len(web)   # a seat cut off at the deadline has no result event, its searches still count
-    if asked and wrote.startswith("claude-") and wrote != asked:   # an error message carries the model "<synthetic>"
+    asked = requested or asked   # a CLI that swaps models at startup announces the swapped one
+    if asked and wrote and wrote != "<synthetic>" and wrote != asked:   # an error message carries the model "<synthetic>"
         facts["answered"] = wrote
     return final, (fly if fly.strip() else last), facts
+
+
+def grok(evs, requested=""):   # --output-format streaming-messages-json is Claude's wire format
+    final, partial, facts = claude(evs, requested)
+    facts.pop("usd", None)      # 0 on a subscription login: unreported, not free
+    facts.pop("denied", None)   # grok never collects refusals
+    if not facts.get("in") and not facts.get("out"):   # a run stopped at the deadline reports zeros: unknown
+        facts.pop("in", None)
+        facts.pop("out", None)
+    return final, partial, facts
 
 
 def codex(evs):
@@ -131,8 +142,8 @@ def agy(evs):
 
 
 def main():
-    seat, stream, out = sys.argv[1:4]
-    final, partial, facts = {"claude": claude, "codex": codex, "agy": agy}[seat](events(stream))
+    seat, stream, out, *requested = sys.argv[1:]
+    final, partial, facts = {"claude": claude, "codex": codex, "agy": agy, "grok": grok}[seat](events(stream), *requested)
     text = final or partial
     print(" ".join(f"{k}={v}" for k, v in facts.items()))
     if not text.strip():

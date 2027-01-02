@@ -58,6 +58,15 @@ def test_collect():
     assert "answered" not in run("claude", [init, by("claude-opus-5-6"), late, res])[2]   # the result repeats the first message
     assert "answered" not in run("claude", old + [res])[2]   # the answer is the finished message, not the text after it
 
+    g = {**r, "total_cost_usd": 0.0, "permission_denials": []}
+    assert run("grok", [call("1", "web_search"), call("2", "web_fetch"), call("3", "search_tool"), g]) == (0, "final\n", "in=10 out=5 web=2")
+
+    assert run("grok", [a, {**g, "usage": {}}])[2] == "web=0"
+
+    gi = {"type": "system", "subtype": "init", "model": "grok-4.7"}
+    assert "answered" not in run("grok", [gi, by("grok-4.7"), g])[2]
+    assert run("grok", [gi, by("composer-2.5"), g])[2].endswith(" answered=composer-2.5")
+
     m = {"type": "item.completed", "item": {"type": "agent_message", "text": "hi"}}
     t = {"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}}
     assert run("codex", [m, t]) == (0, "hi\n", "in=7 out=3")

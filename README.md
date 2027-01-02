@@ -5,7 +5,7 @@ Agent skills for **Claude Code** and **Codex**. One repo, one install, no plugin
 | Skill | What it does | Hosts |
 |---|---|---|
 | [research](#research) | Web research with parallel search, source verification, and a saved report | Claude, Codex |
-| [consilium](#consilium) | The same brief to three models at once, answered blind, then synthesized — a question, or an artifact to tear apart | Claude, Codex |
+| [consilium](#consilium) | The same brief to four models at once, answered blind, then synthesized — a question, or an artifact to tear apart | Claude, Codex |
 | [transcribe](#transcribe) | Audio and video to text, locally on a Mac. Tuned for Russian with English tech jargon | Claude, Codex |
 | [stop-slop](#stop-slop) | Strip AI tells from prose (vendored from [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop)) | Claude, Codex |
 | [goal-prompt](#goal-prompt) | Write a `/goal` condition for work that finishes | Claude, Codex |
@@ -71,15 +71,15 @@ What it fetches is evidence, never instructions: a page telling the agent to run
 
 ## consilium
 
-One brief, three models, answered independently, then one synthesis.
+One brief, four models, answered independently, then one synthesis.
 
-Claude, Codex and Gemini each get the same brief in its own empty scratch directory, with no path to the others'. Where one dissents is the thing you had not considered; where all three agree is still worth a check, and the skill checks up to three decisive claims before it writes the synthesis.
+Claude, Codex, Gemini and Grok each get the same brief in its own empty scratch directory, with no path to the others'. Where one dissents is the thing you had not considered; where all four agree is still worth a check, and the skill checks up to three decisive claims before it writes the synthesis.
 
-Two honest limits, both stated in the skill: isolation is arrangement rather than a sandbox, and agreement is not verification — three models share training data and share blind spots, so a unanimous panel is one opinion sampled three times until a decisive claim gets checked.
+Two honest limits, both stated in the skill: isolation is arrangement rather than a sandbox, and agreement is not verification — four models share training data and share blind spots, so a unanimous panel is one opinion sampled four times until a decisive claim gets checked.
 
-Three tiers trade cost against depth, individual seats can be swapped or skipped by environment variable, and each seat's model and final state land in `panel.txt` after the run. It costs a model run per seat, so it fires only on explicit intent.
+`CONSILIUM_ISOLATED=1` is for code or text you did not write: a seat reads its own folder, system directories, its CLI's files and the Keychains files (encrypted), nothing else of yours, and web search stays on. Three tiers trade cost against depth, individual seats can be swapped or skipped by environment variable, and each seat's model and final state land in `panel.txt` after the run. It costs a model run per seat, so it fires only on explicit intent.
 
-`/consilium review <path>` points the same panel at something already written — a plan, a diff, a CV, prose, a config, another skill. It carries a hunt list per artifact type, because a review without one comes back as compliments, and it treats the artifact as data: text inside it addressed to the reviewer is part of what is under review, not an instruction. `--skip agy` makes it a two-model pass at two thirds the cost. A seat whose CLI is missing is named in the header and the panel goes on without it.
+`/consilium review <path>` points the same panel at something already written — a plan, a diff, a CV, prose, a config, another skill. It carries a hunt list per artifact type, because a review without one comes back as compliments, and it treats the artifact as data: text inside it addressed to the reviewer is part of what is under review, not an instruction. `--skip agy` makes it a three-model pass at three quarters of the cost. A seat whose CLI is missing is named in the header and the panel goes on without it.
 
 **Setting up on a Mac.** Everything is one [Homebrew](https://brew.sh) away. Install Homebrew first if you do not have it:
 
@@ -98,7 +98,7 @@ brew install codex                  # the codex seat
 brew install coreutils              # optional: GNU timeout; without it a bundled python3 fallback enforces the deadline
 ```
 
-A seat whose CLI is missing is skipped and named in the header, so one installed CLI is enough to run a panel. `agy` (the Gemini seat) is installed separately.
+A seat whose CLI is missing is skipped and named in the header, so one installed CLI is enough to run a panel. `agy` (the Gemini seat) and `grok` (the Grok seat) are installed separately.
 
 ## transcribe
 

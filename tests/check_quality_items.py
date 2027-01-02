@@ -87,7 +87,7 @@ ITEMS = [
         has(FACTS, r"## Confidence — the weakest assumption .* the one fact that would flip it"),
         *(lacks(n, t, r"low / medium / high") for n, t in (("SKILL.md", MAIN), ("review.md", REVIEW), ("research-facts.md", FACTS))))),
     ("runner: web counter, neon-high, retries", lambda: cases(
-        "test_stubs_win_over_real_clis", "test_three_seats_answer", "test_web_counts_claude_searches", "test_high_tier_runs_neon_high",
+        "test_stubs_win_over_real_clis", "test_four_seats_answer", "test_web_counts_claude_searches", "test_high_tier_runs_neon_high",
         "test_agy_503_then_success", "test_agy_429_is_not_retried", "test_agy_404_is_not_retried",
         "test_agy_login_error_is_not_retried", "test_a_second_503_ends_the_seat_inside_the_deadline",
         "test_hung_retry_dies_at_the_original_deadline")),
@@ -96,8 +96,8 @@ ITEMS = [
         has(DELIVER, r"After the user's next message", r"--note .* <kind>",
             r"`missing-fact` .*`unclear`, `check-this`, `accepted`, `other`"))),
     ("two wrong promises removed", lambda: both(
-        lacks("SKILL.md", MAIN, r"all three agree you are probably right", r"All three seats search the web"),
-        has(MAIN, r"All three seats can search the web"))),
+        lacks("SKILL.md", MAIN, r"all four agree you are probably right", r"All four seats search the web"),
+        has(MAIN, r"All four seats can search the web"))),
 ]
 
 

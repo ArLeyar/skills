@@ -10,7 +10,7 @@ identical, because the panel is a plain shell script that does not know which ho
 | `SKILL.md` says | On Codex |
 |---|---|
 | `Write` the brief with the Write tool, never `echo`/heredoc | `apply_patch` with `*** Add File: <DIR>/brief.md`. The reason holds here too: a heredoc mangles quotes and backslashes in the artifact |
-| `Read` a seat answer | `sed -n '1,400p' <DIR>/<seat>.md`. An event stream (`<seat>.log`) is read with `tail -n 30`, never whole |
+| `Read` a seat answer | `sed -n '1,400p' <DIR>/blind/<letter>.md` (step 3); with no `blind/`, `<DIR>/<seat>.md`. An event stream (`<seat>.log`) is read with `tail -n 30`, never whole |
 | `${CLAUDE_SKILL_DIR}/run.sh` | `~/.codex/skills/consilium/run.sh` — expand it to the absolute path before running |
 | `run_in_background: true`, do not poll, wait for the notification | Codex has no completion notification. Detach and poll: see below |
 | `Artifact` publish (`--artifact`) | Not available. Degrade to `--save <path>` and say in the report that the artifact was written as a file instead |
@@ -43,9 +43,9 @@ tens of minutes, not nine.
 
 ## Network
 
-Every seat is an outbound call. A Codex shell sandbox with network access off fails all three
+Every seat is an outbound call. A Codex shell sandbox with network access off fails all four
 within seconds — `exit:1` across the board, with a connection error in `<DIR>/<seat>.err`.
-That reads exactly like three model failures and is not one. Check the `.err` tail before
+That reads exactly like four model failures and is not one. Check the `.err` tail before
 reporting a dead panel, and re-run the session with network access if that is what it says.
 
 ## Accounts

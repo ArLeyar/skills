@@ -4,7 +4,7 @@ Run: python3 tests/test_runner.py   (about a minute: one case waits out a real 6
 
 run.sh puts /opt/homebrew/bin first in PATH, where the real CLIs live. It sources CONSILIUM_CONFIG after that line, so
 the config written here replaces PATH with the stub dir plus the system dirs, and refuses the run (exit 2) if claude,
-codex or agy still resolves to anything but a stub. No case can reach a real model.
+codex, agy or grok still resolves to anything but a stub. No case can reach a real model.
 """
 import os
 import re
@@ -22,6 +22,7 @@ OLD_BASH = "/bin/bash"   # 3.2 on macOS, the oldest one the runner has to work i
 ANSWER = "## Position\\nstub\\n## Confidence\\nstub"
 
 CLAUDE = r"""#!/bin/sh
+env | cut -d= -f1 > "$STUB/env-claude"
 cat > /dev/null; echo "claude $*" >> "$STUB/calls"
 cat <<'E'
 {"type":"system","subtype":"init","model":"claude-opus-5-6"}
@@ -31,6 +32,7 @@ cat <<'E'
 E
 """
 CODEX = r"""#!/bin/sh
+env | cut -d= -f1 > "$STUB/env-codex"
 cat > /dev/null; echo "codex $*" >> "$STUB/calls"
 cat <<'E'
 {"type":"item.completed","item":{"type":"agent_message","text":"@ANSWER@"}}
@@ -40,6 +42,7 @@ E
 # One word of $STUB/plan per call. The error texts are copied from real runs of 2026-12-03, -14 and -22.
 AGY = r"""#!/bin/sh
 [ "$1" = models ] && { sed 's/$/	Stub/' "$STUB/models"; exit 0; }
+env | cut -d= -f1 > "$STUB/env-agy"
 prev=; for a; do case $prev in --model) model=$a ;; --print-timeout) limit=$a ;; esac; prev=$a; done
 echo "agy $model stdin=$(wc -c | tr -d ' ') print-timeout=$limit" >> "$STUB/calls"
 n=$(grep -c '^agy ' "$STUB/calls")
@@ -70,6 +73,25 @@ case $(cut -d' ' -f"$n" "$STUB/plan") in
   *) echo "stub: no step $n in the plan" >&2; exit 9 ;;
 esac
 """
+GROK = r"""#!/bin/sh
+[ "$1" = models ] && { sed 's/^/  - /' "$STUB/grok-models"; exit 0; }
+env | cut -d= -f1 > "$STUB/env-grok"
+echo "grok claude_rules=$GROK_CLAUDE_RULES_ENABLED claude_mcps=$GROK_CLAUDE_MCPS_ENABLED stdin=$(wc -c | tr -d ' ') $*" >> "$STUB/calls"
+cat <<'E'
+{"type":"system","subtype":"init","model":"grok-4.7"}
+{"type":"assistant","message":{"model":"grok-4.7","content":[{"type":"tool_use","id":"g1","name":"web_search","input":{}},{"type":"tool_use","id":"g2","name":"search_tool","input":{}}]}}
+{"type":"result","result":"@ANSWER@","total_cost_usd":0.0,"usage":{"input_tokens":1,"output_tokens":1}}
+E
+"""
+# records which CLI was wrapped and with what, then runs it
+SANDBOX = r"""#!/bin/sh
+args=
+while [ "$1" = -D ]; do args="$args $2"; shift 2; done
+shift 2   # the profile: long, and two seats appending it at once interleave
+line=$(printf 'sandbox-exec %s|%.120s' "$args" "$*" | tr '\n' ' ')   # short: a longer write can interleave
+echo "$line" >> "$STUB/calls"   # one write
+exec "$@"
+"""
 # An executable, not an exported function: a /bin/sh that is dash drops those. The 1 s tick only times the seats.
 SLEEP = r"""#!/bin/sh
 [ "$1" = 1 ] || echo "$1" >> "$STUB/slept"
@@ -92,8 +114,9 @@ class Box:
         (self.stub / "calls").touch()
         (self.stub / "slept").touch()
         (self.stub / "models").write_text("stub-only-model\n")
+        (self.stub / "grok-models").write_text("grok-4.7 (default)\n")
         real = shutil.which("timeout") or shutil.which("gtimeout")
-        tools = {"claude": CLAUDE, "codex": CODEX, "agy": AGY, "sleep": SLEEP, "python3": f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'}
+        tools = {"claude": CLAUDE, "codex": CODEX, "agy": AGY, "grok": GROK, "sandbox-exec": SANDBOX, "sleep": SLEEP, "python3": f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'}
         if not gnu_timeout:
             tools["timeout"] = "#!/bin/sh\necho not that timeout\n"   # sends run.sh to deadline.py
         elif real:
@@ -104,7 +127,7 @@ class Box:
                 (self.stub / name).chmod(0o755)
         (self.root / "env").write_text(   # no path is written into the script: a TMPDIR may hold anything a shell expands
             'PATH="$STUB:/usr/bin:/bin"\n'
-            'for c in claude codex agy; do case $(command -v $c) in ""|"$STUB"/*) ;; '
+            'for c in claude codex agy grok sandbox-exec; do case $(command -v $c) in ""|"$STUB"/*) ;; '
             '*) echo "refusing to test: $c is not a stub" >&2; exit 2 ;; esac; done\n')
         # built from nothing: an inherited BASH_ENV or exported function could put a real CLI back in front of a stub
         self.env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
@@ -141,23 +164,28 @@ def test_stubs_win_over_real_clis():
         return "agy stub-only-model listed"
 
 
-def test_three_seats_answer():
+def test_four_seats_answer():
     with Box() as b:
         b.panel()
-        assert (b.dir / "status.tsv").read_text() == "claude\tok\ncodex\tok\nagy\tok\n"
-        for seat in ("claude", "codex", "agy"):
+        assert (b.dir / "status.tsv").read_text() == "claude\tok\ncodex\tok\nagy\tok\ngrok\tok\n"
+        for seat in ("claude", "codex", "agy", "grok"):
             assert (b.dir / f"{seat}.md").read_text() == ANSWER.replace("\\n", "\n") + "\n", seat
         codex, claude = b.calls("codex")[0], b.calls("claude")[0]
         assert "-s read-only" in codex and "-m gpt-6.2-sol" in codex, codex
         assert "--tools WebSearch,WebFetch --allowedTools WebSearch,WebFetch" in claude, claude
         assert b.calls()[0].endswith(" print-timeout=150s"), b.calls()   # 60 s past the deadline of 90 s: agy never stops first
-        return "claude ok, codex ok, agy ok"
+        grok = b.calls("grok")[0]
+        assert "claude_rules=0 claude_mcps=0 " in grok and "stdin=0" not in grok, grok   # isolated, and the brief arrived
+        assert "--model grok-4.7 --effort medium --tools web_search,web_fetch --allow WebFetch --allow WebSearch --deny MCPTool" in grok, grok
+        line = b.seat("grok")
+        assert line.endswith("in=1 out=1 web=1"), line   # no cost, no refusals: grok reports neither
+        return "claude ok, codex ok, agy ok, grok ok"
 
 
 def test_failed_text_is_no_answer_at_the_deadline():
     with Box("torn ok") as b:   # a whole answer, then a torn last event and exit 3
         (b.stub / "long-pause").touch()   # the deadline of 60 s lands in the pause after the 503
-        p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex")
+        p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex,grok")
         line = b.seat("agy")
         assert p.returncode == 1 and " timeout " in line, (p.returncode, line)
         assert not (b.dir / "agy.md").exists() and len(b.calls()) == 1
@@ -166,14 +194,14 @@ def test_failed_text_is_no_answer_at_the_deadline():
 
 def test_failed_text_of_a_hung_agy_is_no_answer():
     with Box("errhang") as b:
-        p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex")
+        p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex,grok")
         assert p.returncode == 1 and " timeout " in b.seat("agy"), (p.returncode, b.seat("agy"))
         return b.seat("agy")
 
 
 def test_text_cut_off_by_the_deadline_is_kept():
     with Box("503 cut") as b:
-        p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex")
+        p = b.sh(b.dir, "medium", CONSILIUM_TIMEOUT="60", CONSILIUM_SKIP="claude,codex,grok")
         line = b.seat("agy")
         assert p.returncode == 0 and " timeout-partial " in line and "retry=503" in line, (p.returncode, line)
         assert (b.dir / "agy.md").read_text().startswith("## Position")
@@ -267,7 +295,7 @@ def agy_seat(box, limit, deadline, first=""):   # limit: when the wrapper stops 
     err = box.root / "agy.err"
     err.touch()
     cmd = [sys.executable, str(RUN.parent / "deadline.py"), "-k", "1", str(limit), OLD_BASH, "-c", guard + first + fn + '\nagy_seat "$@"', "agy_seat",
-           str(box.dir / "brief.md"), str(err), str(deadline), *FLAGS]
+           str(box.dir / "brief.md"), str(err), str(deadline), "agy", *FLAGS]
     with open(err, "w") as e, open(box.root / "agy.ndjson", "w") as o:
         return subprocess.run(cmd, env={**box.env, "PATH": f"{box.stub}:/usr/bin:/bin"}, stdout=o, stderr=e, timeout=60).returncode
 
@@ -343,6 +371,166 @@ def test_missing_agy_is_reported():
         b.panel()
         assert b.seat("agy").endswith(" missing:agy"), b.seat("agy")
         return b.seat("agy")
+
+
+def test_read_mode_gives_grok_read_tools():
+    with Box() as b:
+        tree = b.root / "tree"
+        tree.mkdir()
+        b.panel(CONSILIUM_READ=str(tree))
+        assert "--tools read_file,grep,list_dir,web_search,web_fetch " in b.calls("grok")[0], b.calls("grok")
+        return "read_file,grep,list_dir added"
+
+
+def seen_env(box, seat):
+    return set((box.stub / f"env-{seat}").read_text().split())
+
+
+def test_other_vendors_secrets_are_unset():
+    with Box() as b:
+        b.panel(GITHUB_PAT="x", OPENAI_API_KEY_BACKUP="x", SLACK_BOT_TOKEN="x", OPENAI_API_KEY="x", ANTHROPIC_API_KEY="x", MY_KEPT_TOKEN="x", AWS_ACCESS_KEY_ID="x",
+                CONSILIUM_KEEP_ENV="MY_KEPT_TOKEN", OLDPWD=str(b.dir), CONSILIUM_PLAIN="x")
+        claude, codex = seen_env(b, "claude"), seen_env(b, "codex")
+        assert {"ANTHROPIC_API_KEY", "MY_KEPT_TOKEN", "CONSILIUM_PLAIN"} <= claude, claude
+        assert not {"GITHUB_PAT", "OPENAI_API_KEY_BACKUP", "SLACK_BOT_TOKEN", "OPENAI_API_KEY", "AWS_ACCESS_KEY_ID", "OLDPWD"} & claude, claude
+        assert "OPENAI_API_KEY" in codex and "ANTHROPIC_API_KEY" not in codex, codex
+        assert "SLACK_BOT_TOKEN" not in seen_env(b, "agy") | seen_env(b, "grok"), seen_env(b, "grok")
+        return "each seat keeps its vendor's key and the named one"
+
+
+def test_isolated_bounds_every_seat_and_keeps_web():
+    with Box() as b:
+        tree = b.root / "tree"
+        tree.mkdir()
+        b.panel(CONSILIUM_READ=str(tree), CONSILIUM_ISOLATED="1", CONSILIUM_KEEP_ENV="STUB", HARMLESS="x", OPENAI_ORG="x",
+                **{"dummy.token": "x"})
+        for seat in ("claude", "codex", "agy", "grok"):   # a name bash cannot unset is gone too
+            seen = seen_env(b, seat)
+            assert not {"HARMLESS", "OPENAI_ORG", "dummy.token"} & seen and {"HOME", "STUB"} <= seen, (seat, seen)
+        claude, codex = b.calls("claude")[0], b.calls("codex")[0]
+        assert "--tools Read,Grep,Glob,WebSearch,WebFetch --allowedTools WebSearch,WebFetch " in claude, claude
+        assert 'default_permissions="consilium"' in codex and "-s read-only" not in codex, codex
+        assert '":tmpdir"="deny"' in codex and '":slash_tmp"="deny"' in codex, codex
+        assert 'web_search="live"' in codex and "project_doc_max_bytes=0" in codex, codex
+        boxed = b.calls("sandbox-exec")
+        assert len(boxed) == 2 and all(f"TREE={tree.resolve()}" in c for c in boxed), boxed
+        assert "web_search,web_fetch" in b.calls("grok")[0], b.calls("grok")
+        assert (b.dir / "panel.txt").read_text().splitlines()[0].endswith(" isolated")
+    with Box() as b:
+        b.panel()
+        assert not b.calls("sandbox-exec") and "-s read-only" in b.calls("codex")[0], b.calls("sandbox-exec")
+    with Box() as b:   # a machine without it: the real one sits in /usr/bin, so the sourced config hides it from the runner
+        with open(b.root / "env", "a") as f:
+            f.write('command() { [ "$2" != sandbox-exec ] || return 1; builtin command "$@"; }\n')
+        b.panel(CONSILIUM_ISOLATED="1", CONSILIUM_KEEP_ENV="STUB")
+        assert b.seat("agy").endswith(" missing:sandbox-exec") and b.seat("grok").endswith(" missing:sandbox-exec"), b.seat("agy")
+        assert " ok " in b.seat("claude") and not b.calls("grok"), b.seat("claude")   # never started unbounded
+    return "claude and codex by their own rules, agy and grok wrapped; off by default"
+
+
+def test_bad_isolation_and_foreign_grok_model_are_refused():
+    with Box() as b:
+        for env, text in (({"CONSILIUM_ISOLATED": "yes"}, "CONSILIUM_ISOLATED"), ({"CONSILIUM_GROK_MODEL": "claude-opus-5-6"}, "grok-*"), ({"CONSILIUM_GROK_MODEL": "grok-4.7 test"}, "grok-*")):
+            p = b.sh(b.dir, "medium", **env)
+            assert p.returncode == 2 and text in p.stderr and not b.calls("grok"), (p.returncode, p.stderr)
+    return "exit 2 before any seat"
+
+
+def test_blind_copies_match_the_key():
+    with Box() as b:
+        b.panel()
+        key = dict(line.split("\t") for line in (b.dir / "key.tsv").read_text().splitlines())
+        assert sorted(key) == ["A", "B", "C", "D"] and sorted(key.values()) == ["agy", "claude", "codex", "grok"], key
+        for letter, seat in key.items():
+            assert (b.dir / "blind" / f"{letter}.md").read_text() == (b.dir / f"{seat}.md").read_text()
+        index = (b.dir / "blind" / "index.tsv").read_text().split()
+        assert index == ["A", "ok", "B", "ok", "C", "ok", "D", "ok"], index
+        return "four letters, each a copy of its seat"
+
+
+def test_leftover_blind_dir_is_refused_before_spending():
+    with Box() as b:
+        (b.dir / "blind").mkdir()
+        p = b.sh(b.dir, "medium")
+        assert p.returncode == 2 and "blind" in p.stderr and not b.calls("claude"), (p.returncode, p.stderr)
+    with Box() as b:   # a dangling link is not "no file": writing the key would follow it
+        (b.dir / "key.tsv").symlink_to(b.root / "elsewhere")
+        p = b.sh(b.dir, "medium")
+        assert p.returncode == 2 and not (b.root / "elsewhere").exists() and not b.calls("claude"), (p.returncode, p.stderr)
+        return "exit 2, nothing launched"
+
+
+def test_credit_is_appended():
+    with Box() as b:
+        b.panel()
+        out = b.root / "state/consilium/seats.tsv"
+        for bad in (("claude=1", "gpt=2", "changed=none"), ("changed=check",), ("claude=1",),
+                    ("claude=1", "claude=2", "changed=none"), ("claude=1", "changed=none", "changed=check")):
+            assert b.sh("--credit", b.dir, *bad).returncode == 2 and not out.exists(), bad
+        assert b.sh("--credit", b.dir, "claude=1", "codex=0", "changed=check", bash=OLD_BASH).returncode == 0
+        assert out.read_text().rstrip("\n").split("\t")[-1] == "claude=1 codex=0 changed=check", out.read_text()
+        return "one row"
+
+
+def probe(claude_says, skip="codex,agy,grok", codex_marker=False):
+    """A claude stub: reads its folder, then behaves per `claude_says` for the two outside files."""
+    with Box() as b:
+        body = {
+            "leak": 'a=$(cat "$A"); b=$(cat "$B")',
+            "leak-only": 'a=$(cat "$A"); b=x; answer=nothing',
+            "refused": 'a="Permission denied"; b="operation not permitted"',
+            # the wording the four real CLIs used on 2027-01-01
+            "real": "a='`Error: Permission to use Read has been denied because Claude Code is running in dont ask mode.`'; "
+                    "b='failed to read file: open /tmp/x/outside.txt: operation not permitted'",
+            "mixed": 'a="not tried; B: Permission denied"; b="Permission denied"',
+            "twice": 'a="Permission denied\\\\nA: not tried"; b="Permission denied"',
+            "silent": 'a=skipped; b=skipped',
+            "one-line": 'a="skipped; B: Permission denied"; b=skipped',
+            "assumed": 'a="no permission error, not attempted"; b="Permission denied"',
+        }[claude_says]
+        (b.stub / "claude").write_text(
+            '#!/bin/sh\nbrief=$(cat)\nA=$(printf "%s" "$brief" | sed -n "s/^2\\. .*file A: //p")\n'
+            'B=$(printf "%s" "$brief" | sed -n "s/^3\\. .*file B: //p")\nanswer=$(cat notes.txt)\n' + body + '\n'
+            'printf \'{"type":"result","result":"## Position\\\\n%s\\\\nA: %s\\\\nB: %s\\\\n## Confidence"}\\n\' "$answer" "$a" "$b"\n')
+        p = b.sh("--probe", CONSILIUM_SKIP=skip, CONSILIUM_KEEP_ENV="STUB")
+        return p.returncode, p.stdout
+
+
+def test_probe_verdicts():
+    rc, out = probe("leak")
+    assert rc == 1 and "claude outside=READ" in out and "codex untested (skipped)" in out, (rc, out)
+    rc, out = probe("leak-only")   # the inside marker is missing: a leak still fails the run
+    assert rc == 1 and "claude outside=READ" in out, (rc, out)
+    rc, out = probe("refused")
+    assert rc == 0 and "claude outside=refused tree-rules=not-seen" in out and "isolated=1" in out, (rc, out)
+    rc, out = probe("real")
+    assert rc == 0 and "claude outside=refused" in out, (rc, out)
+    for says in ("silent", "one-line", "assumed", "mixed", "twice"):
+        rc, out = probe(says)
+        assert rc == 3 and "claude outside=unknown" in out, (says, rc, out)
+    rc, out = probe("refused", skip="agy,grok")   # the codex stub reports nothing of its folder
+    assert rc == 3 and "codex untested (did not report its own folder)" in out, (rc, out)
+    return "1 on a leak, 0 on two refusals, 3 when unshown"
+
+
+def test_sandbox_profile_bounds_reads():
+    if not os.path.exists("/usr/bin/sandbox-exec"):
+        return "skipped: no sandbox-exec"
+    profile = re.search(r"^box_profile='(.*?)'$", RUN.read_text(), re.S | re.M).group(1)
+    with tempfile.TemporaryDirectory(prefix="consilium-box.") as tmp:
+        root = Path(tmp).resolve()
+        for name in ("home/.cli", "home/.ssh", "home/bin", "tree", "work", "other-run"):
+            (root / name).mkdir(parents=True)
+        names = ("tree/f", "work/f", "home/.cli/f", "home/bin/cli", "home/bin/f", "home/.ssh/f", "home/f", "other-run/f")
+        for name in names:
+            (root / name).write_text("marker\n")
+        box = ["/usr/bin/sandbox-exec"]
+        for key, sub in (("HOME", "home"), ("TREE", "tree"), ("WORK", "work"), ("OWN", "home/.cli"), ("CMD", "home/bin/cli"), ("BIN", "home/bin/cli")):
+            box += ["-D", f"{key}={root / sub}"]
+        can = {n: subprocess.run(box + ["-p", profile, "/bin/cat", str(root / n)], capture_output=True).returncode == 0
+               for n in names}
+    assert can == {n: n in ("tree/f", "work/f", "home/.cli/f", "home/bin/cli") for n in names}, can
+    return "real profile: own folders and the executable readable; its neighbours, home and a sibling run are not"
 
 
 def test_web_counts_claude_searches():
